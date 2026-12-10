@@ -11,6 +11,7 @@ namespace {
 struct Mark {
   char kind = 0;
   size_t length = 0;
+  bool heading() const { return kind == 'H' || kind == 'h'; }
 };
 Mark marker(std::string_view s) {
   if (s.substr(0, 6) == "- [ ] ")
@@ -93,7 +94,7 @@ std::vector<uint32_t> Editor::outline() const {
     size_t end = lineEnd(pos);
     std::string_view line(text_.data() + pos, end - pos);
     Mark m = marker(line);
-    if ((m.kind == 'H' || m.kind == 'h') && !literal(pos))
+    if (m.heading() && !literal(pos))
       rows.push_back(static_cast<uint32_t>(pos));
     if (end == text_.size())
       break;
@@ -236,7 +237,7 @@ bool Editor::key(int key) {
         return replace(start + 3, 1, m.kind == 'x' ? " " : "x", cursor_);
       return false;
     }
-    if (m.length && m.kind != 'h' && cursor_ >= start + m.length) {
+    if (m.length && !m.heading() && cursor_ >= start + m.length) {
       if (line.size() == m.length)
         return replace(start, m.length, "", start);
       std::string prefix(line.substr(0, m.length));
@@ -367,7 +368,7 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage) {
         x += 16 * scale;
       }
       canvas.text(x, baseline, text, scale);
-      if (style.kind == 'H' || style.kind == 'h')
+      if (style.heading())
         canvas.text(x + scale, baseline, text, scale);
       if (style.kind == 'H')
         canvas.rect(x, baseline + 4 * scale, Canvas::measure(text, scale), scale);

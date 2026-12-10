@@ -375,6 +375,17 @@ class Workflow(unittest.TestCase):
         self.cmd("serial", text="chongqing \x13")
         self.assertEqual((self.root / "flash/会议记录.md").read_text(), "重庆")
 
+    def test_enter_after_heading_starts_plain_paragraph(self):
+        self.enter("txt")
+        self.cmd("text", text="# 会议记录")
+        self.key("enter")
+        self.cmd("text", text="## 下一章")
+        self.key("enter")
+        self.cmd("text", text="正文")
+        self.key("save")
+        self.key("enter")
+        self.assertEqual((self.root / "flash/note.md").read_text(), "# 会议记录\n## 下一章\n正文")
+
     def test_markdown_editing_and_outline(self):
         file = self.root / "flash/写作.md"
         original = "\ufeff# 标题\r\n## 第二章\r\n- [ ] 会议\r\n"
