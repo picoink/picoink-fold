@@ -3,6 +3,7 @@
 #include <pocketmage_sd/pocketmage_sd.h>
 
 #include <cstdio>
+#include "calendar_recurrence.h"
 #if PM_TARGET_HOST                              // POCKETMAGE_OS
 static constexpr const char* TAG = "CALENDAR";  // Tag for all logging calls
 
@@ -842,129 +843,12 @@ int checkEvents(String YYYYMMDD, bool countOnly = false) {
   int day = YYYYMMDD.substring(6, 8).toInt();
   DateTime dt(year, month, day);
 
-  // Define helper strings
-  const char* daysOfWeek[] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
-  const char* monthNames[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-
-  String weekday = String(daysOfWeek[dt.dayOfTheWeek()]);
-  String weekdayUpper = weekday;
-  weekdayUpper.toUpperCase();
-
-  String dayStr = String(day);
-  String monthName = String(monthNames[month - 1]);
-  String dateCode = monthName + (day < 10 ? "0" + dayStr : dayStr);
-  dateCode.toUpperCase();
-
-  int weekdayIndex = dt.dayOfTheWeek();  // 0 = Sunday
-  int nthWeekday = ((day - 1) / 7) + 1;
-
-  dayEvents.clear();  // Clear previous day's events
-
-  // Check whether any repeat events happen on this day
-  for (size_t i = 0; i < calendarEvents.size(); i++) {
-    String eventDate = calendarEvents[i][1];
-    String eventTime = calendarEvents[i][2];
-    String repeatCode = calendarEvents[i][4];
-
-    // Direct match
-    if (eventDate == YYYYMMDD) {
-      if (!countOnly)
-        dayEvents.push_back(calendarEvents[i]);
-      eventCount++;
-      continue;
-    }
-
-    // Handle repeating events
-    if (repeatCode != "NO") {
-      repeatCode.toUpperCase();
-
-      // Skip repeat if date is before original event date
-      if (eventDate.length() == 8 && YYYYMMDD < eventDate)
-        continue;
-
-      // DAILY
-      if (repeatCode == "DAILY") {
-        if (!countOnly)
-          dayEvents.push_back(calendarEvents[i]);
-        eventCount++;
-        continue;
-      }
-
-      // WEEKLY SU, MOWEFR, etc.
-      if (repeatCode.startsWith("WEEKLY ")) {
-        String days = repeatCode.substring(7);
-        days.trim();
-
-        for (int j = 0; j + 1 < days.length(); j += 2) {
-          String codeDay = days.substring(j, j + 2);
-          if (codeDay == weekdayUpper) {
-            if (!countOnly)
-              dayEvents.push_back(calendarEvents[i]);
-            eventCount++;
-            break;
-          }
-        }
-        continue;
-      }
-
-      // MONTHLY 10 or 2Tu
-      if (repeatCode.startsWith("MONTHLY ")) {
-        String monthlyCode = repeatCode.substring(8);
-
-        // Monthly on specific date (e.g. 10)
-        if (monthlyCode == dayStr) {
-          if (!countOnly)
-            dayEvents.push_back(calendarEvents[i]);
-          eventCount++;
-          continue;
-        }
-
-        // Monthly on ordinal weekday (e.g. 2Tu)
-        if (monthlyCode.length() == 3) {
-          int nth = monthlyCode.charAt(0) - '0';
-          String codeWeekday = monthlyCode.substring(1);
-          codeWeekday.toUpperCase();
-
-          if (nth == nthWeekday && codeWeekday == weekdayUpper) {
-            if (!countOnly)
-              dayEvents.push_back(calendarEvents[i]);
-            eventCount++;
-            continue;
-          }
-        }
-      }
-
-      // YEARLY APR22 or YEARLY 2SU APR
-      if (repeatCode.startsWith("YEARLY ")) {
-        String yearlyCode = repeatCode.substring(7);
-        yearlyCode.toUpperCase();
-
-        // Check for static date (e.g. APR22)
-        if (yearlyCode == dateCode) {
-          if (!countOnly)
-            dayEvents.push_back(calendarEvents[i]);
-          eventCount++;
-          continue;
-        }
-
-        // Check for ordinal date (e.g. 2SU APR)
-        if (yearlyCode.length() >= 6 && isDigit(yearlyCode[0])) {
-          int nth = yearlyCode.charAt(0) - '0';
-          String codeWeekday = yearlyCode.substring(1, 3);
-          String codeMonth = yearlyCode.substring(4, 7);
-
-          String currentMonthUpper = monthName;
-          currentMonthUpper.toUpperCase();
-
-          if (nth == nthWeekday && codeWeekday == weekdayUpper && codeMonth == currentMonthUpper) {
-            if (!countOnly)
-              dayEvents.push_back(calendarEvents[i]);
-            eventCount++;
-            continue;
-          }
-        }
-      }
+  dayEvents.clear();
+  for (const auto &event : calendarEvents) {
+    if (calendarOccursOn(event[1].c_str(), event[4].c_str(), YYYYMMDD.c_str(),
+                         month, day, dt.dayOfTheWeek())) {
+      if (!countOnly) dayEvents.push_back(event);
+      ++eventCount;
     }
   }
 

@@ -23,7 +23,7 @@ struct ElfAppScope {
 
 // Parses app.properties text into out. Blank lines, lines starting with '#' or
 // ';', and unknown keys are ignored.
-int elfManifestParse(const char* text, size_t len, ElfAppManifest& out);
+int elfManifestParse(const char* text, size_t len, ElfAppManifest& out, bool displayName = false);
 
 // Resolves a scope string into the prefixes it gates.
 void elfScopeFromManifest(const char* scope, ElfAppScope& out);

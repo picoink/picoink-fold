@@ -12,3 +12,5 @@ sdkconfig.PM_PRODUCTION
 sdkconfig.defaults
 /CMakeLists.txt
 /dependencies.lock
+
+!fold/sdkconfig.defaults

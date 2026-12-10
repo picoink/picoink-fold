@@ -1,6 +1,6 @@
 [submodule "Code/PocketMageOS/lib/PocketMage_SDK"]
 	path = Code/PocketMageOS/lib/PocketMage_SDK
-	url = https://github.com/TalismanDesign/PocketMage_SDK.git
+	url = https://github.com/picoink/PocketMage_SDK.git
 [submodule "Code/PocketMageOS/lib/esp-iot-solution"]
 	path = Code/PocketMageOS/lib/esp-iot-solution
 	url = https://github.com/NellowTCS/esp-iot-solution
@@ -20,3 +20,6 @@
 [submodule "Code/PocketMageOS/lib/JPEGdec"]
 	path = Code/PocketMageOS/lib/JPEGdec
 	url = https://github.com/bitbank2/JPEGdec.git
+[submodule "Code/PocketMageOS/fold/vendor/wrench"]
+	path = Code/PocketMageOS/fold/vendor/wrench
+	url = https://github.com/jingoro2112/wrench.git

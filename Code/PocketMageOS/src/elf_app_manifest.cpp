@@ -29,7 +29,7 @@ static bool setField(char* dst, size_t dstSize, const char* value, const char* s
   return true;
 }
 
-int elfManifestParse(const char* text, size_t len, ElfAppManifest& out) {
+int elfManifestParse(const char* text, size_t len, ElfAppManifest& out, bool displayName) {
   memset(&out, 0, sizeof(out));
   if (!text)
     return 0;
@@ -55,7 +55,7 @@ int elfManifestParse(const char* text, size_t len, ElfAppManifest& out) {
     if (!*p || *p == '#' || *p == ';')
       continue;
 
-    if (setField(out.name, sizeof(out.name), fieldValue(p, "name"), " \t\r\n")) {
+    if (setField(out.name, sizeof(out.name), fieldValue(p, "name"), displayName ? "\r\n" : " \t\r\n")) {
       fields++;
     }
     if (setField(out.version, sizeof(out.version), fieldValue(p, "version"), " \t\r\n")) {

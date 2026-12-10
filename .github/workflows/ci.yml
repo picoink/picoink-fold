@@ -2,7 +2,7 @@ name: Pull Request CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, picoink]
   workflow_dispatch:
 
 permissions:
@@ -189,3 +189,44 @@ jobs:
           assert merged > base, f"app catalog did not merge into tables (base {len(base)}, merged {len(merged)})"
           print(f"i18n OK: {len(base)} SDK base + {len(merged - base)} app strings = {len(merged)} total")
           PY
+
+  fold-simulator:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the Fold SDK and interpreter
+        run: git submodule update --init --depth 1 Code/PocketMageOS/lib/PocketMage_SDK Code/PocketMageOS/fold/vendor/wrench
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libsdl2-dev libpng-dev libssl-dev
+      - if: runner.os == 'macOS'
+        run: brew install sdl2 libpng ninja pkg-config
+      - run: python3 simulator/run.py --build-only
+      - run: ctest --test-dir simulator/.build --output-on-failure
+
+  fold-firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ED060KD1 firmware with example storage image
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule update --init --depth 1 Code/PocketMageOS/lib/{PocketMage_SDK,esp-iot-solution} Code/PocketMageOS/fold/vendor/wrench
+          . "$IDF_PATH/export.sh"
+          cd Code/PocketMageOS/fold
+          python ../lib/PocketMage_SDK/fold/build_app.py ../lib/PocketMage_SDK/fold/examples/hello --target device --output /tmp/seed/apps/hello.tar
+          idf.py -D FOLD_STORAGE_SOURCE=/tmp/seed build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fold-ED060KD1-${{ github.sha }}
+          path: |
+            Code/PocketMageOS/fold/build/FOLD_ED060KD1.bin
+            Code/PocketMageOS/fold/build/partition_table/partition-table.bin
+            Code/PocketMageOS/fold/build/bootloader/bootloader.bin
+            Code/PocketMageOS/fold/build/flash_args
+            Code/PocketMageOS/fold/build/storage.bin
+            Code/PocketMageOS/fold/build/storage-flash_args

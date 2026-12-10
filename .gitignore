@@ -4,3 +4,11 @@ dist/
 .DS_Store
 .pio/
 _docmd-search/
+
+simulator/.build/
+simulator/results/
+simulator/storage/
+Code/PocketMageOS/fold/build/
+Code/PocketMageOS/fold/build-*/
+Code/PocketMageOS/fold/sdkconfig
+__pycache__/

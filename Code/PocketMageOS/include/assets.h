@@ -2,7 +2,11 @@
 #ifndef ASSETS_H
 #define ASSETS_H
 
+#if defined(PM_FOLD_SINGLE_SCREEN)
+#define PROGMEM
+#else
 #include <pgmspace.h>
+#endif
 
 #if PM_TARGET_HOST  // POCKETMAGE_OS
 //

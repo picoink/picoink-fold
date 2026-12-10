@@ -1,4 +1,8 @@
-# PocketMage PDA
+# PocketMage Fold
+
+The Fold target uses a single 1448 × 1072 ED060KD1 e-paper display and USB serial keyboard input. Run the desktop simulator with `python3 simulator/run.py` after installing its dependencies. See the [Fold simulator, ELF apps and firmware guide](Code/PocketMageOS/fold/README.md).
+
+## Original PocketMage PDA
 
 PocketMage is available on Crowd Supply! Check it out [there](https://pocketmage.org/back)!
 

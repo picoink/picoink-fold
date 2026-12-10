@@ -1,0 +1,1 @@
+This source snapshot is from vroland/epdiy at 42c16127dc5d4bca15e830624f22666ad914575f, with the Fold ED060KD1 working-tree changes to the V7 GPIO46 board, panel description, LCD split scan and DMA accounting. The included LICENSE applies to this component. The Fold target uses the built-in ED060SCT waveform. The application and its refresh policy live under fold/.

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+set(IDF_TARGET esp32s3)
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../lib/esp-iot-solution/components/elf_loader")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(FOLD_ED060KD1)
+
+set(FOLD_STORAGE_SOURCE "" CACHE PATH "Directory to package as the optional onboard FAT image")
+if(FOLD_STORAGE_SOURCE)
+    if(NOT IS_DIRECTORY "${FOLD_STORAGE_SOURCE}")
+        message(FATAL_ERROR "FOLD_STORAGE_SOURCE must name an existing directory")
+    endif()
+    fatfs_create_spiflash_image(storage "${FOLD_STORAGE_SOURCE}")
+endif()

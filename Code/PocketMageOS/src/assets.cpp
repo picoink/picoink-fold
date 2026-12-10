@@ -1,6 +1,8 @@
 
 #include <assets.h>
+#ifndef PM_FOLD_SINGLE_SCREEN
 #include <config.h>
+#endif
 #if PM_TARGET_HOST  // POCKETMAGE_OS
 //////////////////////////////////////////////////////////////////////////////////////////////////////
 // 'homeIcons2', 40x40px
