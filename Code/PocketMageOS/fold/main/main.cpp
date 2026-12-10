@@ -170,7 +170,7 @@ extern "C" void app_main() {
     os.tick();
     if (os.pageName() != lastPage) {
       lastPage = os.pageName();
-      ESP_LOGI("fold", "Page %s", lastPage);
+      ESP_LOGI("fold", "Page %s, writing size %d px", lastPage, os.textScale() * 24);
     }
     const bool full = os.refresh;
     if (!full && (!synchronized || !os.dirty))
