@@ -164,6 +164,8 @@ enum EpdDrawError {
     ///
     /// Reduce the display clock speed.
     EPD_DRAW_EMPTY_LINE_QUEUE = 0x400,
+    /// Incomplete or out-of-order DMA descriptors in a split LCD frame.
+    EPD_DRAW_DMA_INCOMPLETE = 0x800,
 };
 
 /// The default draw mode (non-flashy refresh, whith previously white screen).

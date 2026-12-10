@@ -6,8 +6,7 @@ extern "C" {
 #endif
 void fold_panel_init(void);
 // Input is a native-resolution, MSB-first black-ink bitmap.
-bool fold_panel_update(const uint8_t* image, bool full);
-unsigned fold_panel_partials(void);
+bool fold_panel_update(const uint8_t* image, const bool* damage, bool full, int64_t received_us);
 #ifdef __cplusplus
 }
 #endif

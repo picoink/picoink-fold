@@ -87,6 +87,7 @@ static inline int max(int x, int y) {
 
 #define LINE_BATCH 1000
 #define BOUNCE_BUF_LINES 4
+#define SPLIT_BUFFERS 4
 
 #define RMT_CKV_CHAN RMT_COMPAT_CHANNEL_1
 
@@ -117,12 +118,18 @@ typedef struct {
 
     LcdEpdConfig_t config;
 
-    uint8_t* bounce_buffer[2];
+    uint8_t* bounce_buffer[SPLIT_BUFFERS];
     // size of a single bounce buffer
     size_t bb_size;
     size_t bb_eof_count;
     size_t batches;
     bool split_frame;
+    int dma_channel_id;
+    dma_descriptor_t* split_nodes;
+    dma_descriptor_t* active_nodes;
+    uint8_t* guard_buffer;
+    unsigned chunks;
+    EpdLcdFrameTrace trace;
 
     // Number of DMA descriptors that used to carry the frame buffer
     size_t num_dma_nodes;
@@ -146,16 +153,74 @@ typedef struct {
 
 static s3_lcd_t lcd = { 0 };
 
+// Unique EOF addresses identify the exact 4-row chunk. Alternate descriptor lists
+// so a late callback from the preceding frame cannot refill the new frame's buffers.
+static bool allocate_split_lists(void) {
+    unsigned chunks = lcd.display_lines / BOUNCE_BUF_LINES;
+    uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+    for (unsigned i = 2; i < SPLIT_BUFFERS; ++i) {
+        if (!lcd.bounce_buffer[i])
+            lcd.bounce_buffer[i] = heap_caps_aligned_calloc(4, 1, lcd.bb_size, caps);
+        if (!lcd.bounce_buffer[i]) return false;
+    }
+    lcd.split_nodes = heap_caps_calloc(2 * (chunks + 1), sizeof(dma_descriptor_t), caps);
+    lcd.guard_buffer = heap_caps_calloc(1, lcd.bb_size, caps);
+    if (!lcd.split_nodes || !lcd.guard_buffer) {
+        free(lcd.split_nodes);
+        free(lcd.guard_buffer);
+        lcd.split_nodes = NULL;
+        lcd.guard_buffer = NULL;
+        return false;
+    }
+    lcd.chunks = chunks;
+    for (unsigned bank = 0; bank < 2; ++bank) {
+        dma_descriptor_t* list = lcd.split_nodes + bank * (chunks + 1);
+        for (unsigned i = 0; i <= chunks; ++i) {
+            list[i] = lcd.dma_nodes[i % 2];
+            list[i].buffer = lcd.bounce_buffer[i % SPLIT_BUFFERS];
+            list[i].next = &list[i + 1];
+        }
+        // Supply neutral data for peripheral FIFO prefetch beyond the last active line.
+        list[chunks].buffer = lcd.guard_buffer;
+        list[chunks].dw0.suc_eof = 0;
+        list[chunks].next = NULL;
+    }
+    return true;
+}
+
 bool epd_lcd_set_split_frame(bool enabled) {
     if (enabled && (lcd.display_lines <= LINE_BATCH || lcd.display_lines > 2 * LINE_BATCH
                     || lcd.display_lines % (2 * BOUNCE_BUF_LINES) != 0))
         return false;
+    if (enabled && !lcd.split_nodes && !allocate_split_lists()) return false;
     lcd.split_frame = enabled;
     return true;
 }
 
+static unsigned IRAM_ATTR descriptor_rows(uintptr_t addr) {
+    uintptr_t first = (uintptr_t)lcd.active_nodes;
+    uintptr_t offset = addr - first;
+    if (offset >= lcd.chunks * sizeof(dma_descriptor_t) || offset % sizeof(dma_descriptor_t))
+        return 0;
+    return (offset / sizeof(dma_descriptor_t) + 1) * BOUNCE_BUF_LINES;
+}
+
+EpdLcdFrameTrace epd_lcd_finish_frame(void) {
+    if (!lcd.split_frame) return (EpdLcdFrameTrace){ .final_rows = epd_lcd_dma_lines() };
+    // Called by the drawing task after the VSYNC ISR releases it. Leave interrupts
+    // enabled so a pending EOF can run; never delay the next phase indefinitely.
+    int64_t until = lcd.trace.vsync_us + 160;
+    while (epd_lcd_dma_lines() < lcd.display_lines && esp_timer_get_time() < until)
+        esp_rom_delay_us(2);
+    EpdLcdFrameTrace t = lcd.trace;
+    t.final_rows = epd_lcd_dma_lines();
+    t.descriptor_rows = descriptor_rows(gdma_ll_tx_get_eof_desc_addr(
+        GDMA_LL_GET_HW(0), lcd.dma_channel_id));
+    return epd_lcd_reconcile_tail(t, lcd.display_lines, BOUNCE_BUF_LINES);
+}
+
 uint32_t IRAM_ATTR epd_lcd_dma_lines(void) {
-    return lcd.bb_eof_count * BOUNCE_BUF_LINES;
+    return __atomic_load_n(&lcd.bb_eof_count, __ATOMIC_ACQUIRE) * BOUNCE_BUF_LINES;
 }
 
 void IRAM_ATTR epd_lcd_line_source_cb(line_cb_func_t line_source, void* payload) {
@@ -241,6 +306,16 @@ __attribute__((optimize("O3"))) IRAM_ATTR static void lcd_isr_vsync(void* args) 
     if (intr_status & LCD_LL_EVENT_VSYNC_END) {
         int batch_lines = lcd.split_frame ? lcd.display_lines / 2 : LINE_BATCH;
         int batches_needed = (lcd.display_lines + batch_lines - 1) / batch_lines;
+        if (lcd.split_frame) {
+            ++lcd.trace.segments;
+            if (lcd.batches >= batches_needed) {
+                lcd.trace.vsync_rows = epd_lcd_dma_lines();
+                lcd.trace.vsync_us = esp_timer_get_time();
+            } else {
+                lcd.trace.half_rows = epd_lcd_dma_lines();
+                lcd.trace.half_us = esp_timer_get_time();
+            }
+        }
         if (lcd.batches >= batches_needed) {
             lcd_ll_stop(lcd.hal.dev);
             if (lcd.frame_done_cb != NULL) {
@@ -279,11 +354,36 @@ static IRAM_ATTR bool lcd_rgb_panel_eof_handler(
     gdma_channel_handle_t dma_chan, gdma_event_data_t* event_data, void* user_data
 ) {
     (void)dma_chan;
-    (void)event_data;
     (void)user_data;
-
-    int bb = lcd.bb_eof_count % 2;
-    lcd.bb_eof_count++;
+    uintptr_t addr = event_data->tx_eof_desc_addr;
+    unsigned bb;
+    if (lcd.split_frame) {
+        unsigned rows = descriptor_rows(addr);
+        if (!rows) return false; // previous frame's bank or guard descriptor
+        unsigned count = rows / BOUNCE_BUF_LINES;
+        unsigned last = lcd.bb_eof_count;
+        if (count <= last) return false; // sticky EOF already covered by a later descriptor
+        if (count == lcd.chunks) {
+            lcd.trace.last_eof_us = esp_timer_get_time();
+        }
+        bool awoken = false;
+        // Several EOFs can share one interrupt. The descriptor address identifies
+        // every completed slot. Catch up in order while the extra slots cover DMA.
+        for (unsigned done = last + 1; done <= count && done + SPLIT_BUFFERS <= lcd.chunks; ++done) {
+            unsigned hw = descriptor_rows(gdma_ll_tx_get_eof_desc_addr(
+                GDMA_LL_GET_HW(0), lcd.dma_channel_id)) / BOUNCE_BUF_LINES;
+            if (hw >= done + SPLIT_BUFFERS - 1) ++lcd.trace.sequence_errors;
+            awoken |= fill_bounce_buffer(lcd.bounce_buffer[(done - 1) % SPLIT_BUFFERS]);
+            hw = descriptor_rows(gdma_ll_tx_get_eof_desc_addr(
+                GDMA_LL_GET_HW(0), lcd.dma_channel_id)) / BOUNCE_BUF_LINES;
+            if (hw >= done + SPLIT_BUFFERS - 1) ++lcd.trace.sequence_errors;
+        }
+        __atomic_store_n(&lcd.bb_eof_count, count, __ATOMIC_RELEASE);
+        return awoken;
+    } else {
+        if (addr != (uintptr_t)&lcd.dma_nodes[0] && addr != (uintptr_t)&lcd.dma_nodes[1]) return false;
+        bb = lcd.bb_eof_count++ % 2;
+    }
     return fill_bounce_buffer(lcd.bounce_buffer[bb]);
 }
 
@@ -321,6 +421,7 @@ static esp_err_t init_dma_trans_link() {
         gdma_new_channel(&dma_chan_config, &lcd.dma_chan), TAG, "alloc DMA channel failed"
     );
 #endif
+    ESP_RETURN_ON_ERROR(gdma_get_channel_id(lcd.dma_chan, &lcd.dma_channel_id), TAG, "DMA channel ID");
     gdma_trigger_t trigger = GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_LCD, 0);
     ESP_RETURN_ON_ERROR(gdma_connect(lcd.dma_chan, trigger), TAG, "dma connect error");
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
@@ -496,7 +597,7 @@ static esp_err_t allocate_lcd_buffers() {
 }
 
 static void free_lcd_buffers() {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < SPLIT_BUFFERS; i++) {
         uint8_t* buf = lcd.bounce_buffer[i];
         if (buf != NULL) {
             heap_caps_free(buf);
@@ -504,6 +605,12 @@ static void free_lcd_buffers() {
         }
     }
 
+    free(lcd.split_nodes);
+    free(lcd.guard_buffer);
+    lcd.split_nodes = lcd.active_nodes = NULL;
+    lcd.guard_buffer = NULL;
+    lcd.split_frame = false;
+    lcd.chunks = 0;
     if (lcd.dma_nodes != NULL) {
         heap_caps_free(lcd.dma_nodes);
         lcd.dma_nodes = NULL;
@@ -744,12 +851,17 @@ void IRAM_ATTR epd_lcd_start_frame() {
     // The first half is already programmed. The first VSYNC schedules the
     // second half, and the next VSYNC completes the panel frame.
     lcd.batches = lcd.split_frame ? 1 : 0;
+    if (lcd.split_frame) {
+        lcd.active_nodes = lcd.active_nodes == lcd.split_nodes
+            ? lcd.split_nodes + lcd.chunks + 1 : lcd.split_nodes;
+        lcd.trace = (EpdLcdFrameTrace){0};
+    }
     lcd.bb_eof_count = 0;
-    fill_bounce_buffer(lcd.bounce_buffer[0]);
-    fill_bounce_buffer(lcd.bounce_buffer[1]);
+    int buffers = lcd.split_frame ? SPLIT_BUFFERS : 2;
+    for (int i = 0; i < buffers; ++i) fill_bounce_buffer(lcd.bounce_buffer[i]);
 
     // the start of DMA should be prior to the start of LCD engine
-    gdma_start(lcd.dma_chan, (intptr_t)&lcd.dma_nodes[0]);
+    gdma_start(lcd.dma_chan, (intptr_t)(lcd.split_frame ? lcd.active_nodes : lcd.dma_nodes));
 
     // enter a critical section to ensure the frame start timing is correct
     taskENTER_CRITICAL(&frame_start_spinlock);

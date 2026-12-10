@@ -96,7 +96,7 @@ cd Code/PocketMageOS/fold
 idf.py build
 ```
 
-The project uses 16 MiB flash, 8 MiB octal PSRAM at 80 MHz, a 64-byte cache line and the in-tree EPDiy V7 GPIO46 driver. UART0 decodes UTF-8 incrementally across reads. Existing IDF configurations must select FatFs UTF-8 API encoding and heap-based long filenames in menuconfig. Disable software flow control to receive Ctrl-S in a serial terminal. The GPIO19 ladder maps left/right to navigation and the center key to full refresh. The panel uses 20 MHz split-frame DU with five full-height DMA scans, a 10 MHz cleaning pass and an idle clean after 30 successful partial updates.
+The project uses 16 MiB flash, 8 MiB octal PSRAM at 80 MHz, a 64-byte cache line and the in-tree EPDiy V7 GPIO46 driver. UART0 decodes UTF-8 incrementally across reads. Existing IDF configurations must select FatFs UTF-8 API encoding and heap-based long filenames in menuconfig. Disable software flow control to receive Ctrl-S in a serial terminal. The GPIO19 ladder maps left/right to navigation and the center key to full refresh. The GPIO46 target uses the ED060KD1C2 A2 profile described below.
 
 `partitions.csv` places the 6 MiB factory app at 0x10000, the wear-levelled FAT volume at 0x610000 and the 64 KiB coredump at 0xff0000. A blank volume is formatted on first boot. To prepopulate an image, put the device package under `apps/` in a seed directory and rebuild.
 
@@ -106,13 +106,23 @@ python3 "$sdk/build_app.py" "$sdk/examples/hello" --target device --output /tmp/
 idf.py -D FOLD_STORAGE_SOURCE=/tmp/fold-seed build
 ```
 
-`build/flash_args` describes the bootloader, partition table and app image. `build/storage.bin` is the optional FAT image. On a dedicated Fold board, back up the full flash before first provisioning. `idf.py -p PORT flash` writes the firmware and partition table. `idf.py -p PORT storage-flash` replaces the entire user volume with the seed image. For routine upgrades on an existing Fold layout use `idf.py -p PORT app-flash` to preserve files and preferences. Connect a serial terminal at 115200 baud for typing. The refresh log reports the frame count, DMA lines and missing lines.
+`build/flash_args` describes the bootloader, partition table and app image. `build/storage.bin` is the optional FAT image. On a dedicated Fold board, back up the full flash before first provisioning. `idf.py -p PORT flash` writes the firmware and partition table. `idf.py -p PORT storage-flash` replaces the entire user volume with the seed image. For routine upgrades on an existing Fold layout use `idf.py -p PORT app-flash` to preserve files and preferences. Connect a serial terminal at 115200 baud for typing. The refresh log records frame count, verified DMA lines, late callbacks, and times from the input batch to the first and final scan.
+
+## 打字刷新
+
+正文保留上次显示的文字行和光标位置，标准字号下单行编辑只重绘 40 行像素。拼音候选栏占底部 136 行。切换页面或关闭遮住正文的对话框会重建画面。USB 串口在面板扫描期间继续接收字节，下一批输入合并显示。停打后保持当前画面，编辑页时钟随下一次操作更新。
+
+GPIO46 板沿用 `ed060kd1_serial` 的 ED060KD1C2 校准。默认温区为 9°C 至低于 12°C，40 MHz 下一帧分两段各扫描 536 行。每批变化使用 23 帧差分驱动加 1 帧保持，原色像素保持中性。启动、Ctrl-R 或中键执行 10 MHz 清屏和 A2 重绘。其他环境温度可在构建时传入该温度对应的 A2/INIT 校准头文件，例如 `idf.py -D FOLD_A2_PROFILE=/absolute/path/kd1_a2.h build`。
+
+驱动核对帧周期、两次 VSYNC 和最终 DMA 描述符。可定位的供数缺行只对本次驱动过的行回白并重绘一次。扫描状态无法确认时，固件保留文稿并等待 Ctrl-R 或中键重新同步。
 
 ## 中文版本本地验收
 
 macOS 和 Linux 容器均通过 SDL 键盘事件、模拟 UART 字节流、像素转换及 11 项工作流测试。覆盖整句、撇号分音、翻页选词、重启学习、四字节 UTF-8 分片、混排光标编辑、UTF-8 BOM 和无效文件保护，以及 ABI 3 和 ABI 4 示例。字体与词库分别复现后逐字节一致。
 
-ESP-IDF 5.5.4 的默认配置生成了 4,052,992 字节固件，6 MiB 应用分区剩余 2,238,464 字节。两个示例均构建为 Xtensa ELF。真机刷写和物理串口验收暂缓。
+本地测试遍历了 65,536 种新旧像素字节组合，并覆盖帧尾迟到、缺行恢复失败和手动重绘。增量绘制的画面与逐帧全量绘制逐字节一致。以 `f82a338` 为基线，macOS Release 无窗口模拟器在同一份 36 行中英混排文档上交替输入与退格，180 次操作的中位往返耗时从 0.322 ms 降至 0.024 ms。输入 `nihao` 后取消组合，540 次按键的中位耗时从 0.440 ms 降至 0.037 ms。此项测量包含本机进程通信、输入处理和帧缓冲绘制，面板扫描耗时须在真机测量。
+
+ESP-IDF 5.5.4 的默认配置生成了 4,065,856 字节固件，6 MiB 应用分区剩余 2,225,600 字节。两个示例均构建为 Xtensa ELF。真机刷写和物理串口验收暂缓。
 
 ## Development branches
 

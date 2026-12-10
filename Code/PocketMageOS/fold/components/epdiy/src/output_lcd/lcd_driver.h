@@ -1,6 +1,7 @@
 #pragma once
 
 #include <driver/gpio.h>
+#include "frame_tail.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -57,11 +58,15 @@ bool epd_lcd_set_split_frame(bool enabled);
 // Four lines are fetched per DMA EOF. Includes peripheral FIFO prefetch.
 uint32_t epd_lcd_dma_lines(void);
 
+EpdLcdFrameTrace epd_lcd_finish_frame(void);
+
 // Snapshot after a synchronous draw. Periods run from one LCD frame completion
 // to the next, including the time needed to prepare the next waveform phase.
 typedef struct {
     uint32_t frames;
     uint32_t missing_lines;
+    uint32_t reconciled_frames, transport_errors;
+    EpdLcdFrameTrace trace;
     uint32_t shortest_dma_lines;
     uint32_t longest_dma_lines;
     uint32_t shortest_us;

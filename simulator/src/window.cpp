@@ -84,6 +84,7 @@ void window(System &os, const fs::path &out) {
         else if (e.type == SDL_KEYDOWN) {
           if (e.key.keysym.sym == SDLK_F12) {
             os.paint();
+            repaint = true;
             fs::create_directories(out);
             screenshot(os.screen(), out / "fold.png");
           } else if (!nativeComposition)
@@ -107,12 +108,27 @@ void window(System &os, const fs::path &out) {
     os.tick();
     if (!os.dirty && !repaint)
       continue;
-    os.paint();
+    repaint |= os.refresh;
+    os.paint(os.refresh);
+    os.refresh = false;
+    const auto &rows = os.changedRows();
+    for (int y = 0; y < Height;) {
+      if (!repaint && !rows[y]) {
+        ++y;
+        continue;
+      }
+      int start = y++;
+      while (y < Height && (repaint || rows[y]))
+        ++y;
+      for (int i = start * Width; i < y * Width; ++i)
+        pixels[i] = os.screen().data()[i / 8] & (128 >> (i % 8)) ? 0xff101010
+                                                                 : 0xfffafafa;
+      SDL_Rect band{0, start, Width, y - start};
+      if (SDL_UpdateTexture(texture, &band, pixels.data() + start * Width,
+                            Width * 4) < 0)
+        throw std::runtime_error(SDL_GetError());
+    }
     repaint = false;
-    for (int i = 0; i < Width * Height; ++i)
-      pixels[i] = os.screen().data()[i / 8] & (128 >> (i % 8)) ? 0xff101010
-                                                               : 0xfffafafa;
-    SDL_UpdateTexture(texture, nullptr, pixels.data(), Width * 4);
     SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, nullptr, nullptr);
     SDL_RenderPresent(renderer);

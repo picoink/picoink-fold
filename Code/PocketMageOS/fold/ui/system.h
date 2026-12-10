@@ -38,7 +38,10 @@ class System {
   const Pinyin& ime() const {
     return pinyin_;
   }
-  void paint();
+  void paint(bool force = false);
+  const ScreenRows& changedRows() const {
+    return changedRows_;
+  }
   void tick();
   const Canvas& screen() const {
     return canvas_;
@@ -64,6 +67,11 @@ class System {
   void paintIme();
   Page page_;
   Editor editor_;
+  ScreenRows changedRows_{};
+  bool retainedEditor_ = false, paintedImeEnabled_ = false;
+  unsigned paintedImeRevision_ = 0;
+  time_t paintedMinute_ = -1;
+  std::string paintedFooter_;
   Script script_;
   std::string directory_ = "/", path_, input_, prompt_, message_, clockDate_, command_, termOutput_;
   bool secret_ = false, locked_ = false;

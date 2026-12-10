@@ -18,6 +18,9 @@ class Pinyin {
   const std::vector<std::string>& candidates() const {
     return candidates_;
   }
+  unsigned revision() const {
+    return revision_;
+  }
   size_t first() const {
     return first_;
   }
@@ -30,5 +33,6 @@ class Pinyin {
   std::vector<std::string> candidates_;
   std::map<std::pair<std::string, std::string>, unsigned> learned_;
   size_t first_ = 0;
+  unsigned revision_ = 0;
 };
 }

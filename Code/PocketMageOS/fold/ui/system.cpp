@@ -141,6 +141,7 @@ void System::info(const std::string& text) {
   dirty = true;
 }
 void System::go(Page page) {
+  retainedEditor_ = false;
   pinyin_.reset();
   script_.stop();
   apps_.stop();
@@ -1098,11 +1099,16 @@ static void paragraph(Canvas& canvas, int x, int y, int width, const std::string
   }
   canvas.text(x, y, std::string_view(s).substr(first));
 }
-void System::paint() {
-  if (!dirty)
+void System::paint(bool force) {
+  if (!dirty && !force)
     return;
   dirty = false;
-  canvas_.clear();
+  const bool editorPage = page_ == Page::Text && !submit_ && !script_.frame();
+  const bool reuse = editorPage && retainedEditor_ && !force;
+  retainedEditor_ = editorPage;
+  changedRows_.fill(!reuse);
+  if (!reuse)
+    canvas_.clear();
   if (page_ == Page::External) {
     if (!apps_.event(PM_FOLD_PAINT)) {
       go(Page::Home);
@@ -1117,7 +1123,15 @@ void System::paint() {
     canvas_ = *frame;
     return;
   }
-  heading(page_ == Page::Home ? "PocketMage" : pageName());
+  auto minute = clockNow() / 60;
+  if (!reuse || minute != paintedMinute_) {
+    if (reuse) {
+      canvas_.rect(0, 0, Width, 132, false);
+      std::fill_n(changedRows_.begin(), 132, true);
+    }
+    heading(page_ == Page::Home ? "PocketMage" : pageName());
+    paintedMinute_ = minute;
+  }
   std::string hint = "Arrows to navigate   /   Enter to select   /   Esc for Home";
   switch (page_) {
     case Page::Home: {
@@ -1146,7 +1160,7 @@ void System::paint() {
       break;
     }
     case Page::Text:
-      editor_.paint(canvas_);
+      editor_.paint(canvas_, reuse ? &changedRows_ : nullptr);
       hint = (path_.empty() ? label("Untitled") : path_) + (editor_.modified ? " *" : "") +
              "     " + label("Ctrl-S save   /   Esc close");
       break;
@@ -1256,9 +1270,24 @@ void System::paint() {
     canvas_.rect(150, top + 322, Width - 300, 2);
     hint = locked_ ? "Enter to unlock" : "Enter to confirm   /   Esc to cancel";
   }
-  footer(hint);
-  if (acceptsPinyin())
-    paintIme();
+  const std::string& footerText = message_.empty() ? hint : message_;
+  if (!reuse || paintedFooter_ != footerText || paintedImeEnabled_ != imeEnabled_ ||
+      paintedImeRevision_ != pinyin_.revision()) {
+    if (reuse) {
+      if (pinyin_.spelling().empty())
+        canvas_.rect(0, Height - 136, Width, 136, false);
+      std::fill_n(changedRows_.end() - 136, 136, true);
+    }
+    if (!acceptsPinyin() || pinyin_.spelling().empty())
+      footer(hint);
+    if (acceptsPinyin())
+      paintIme();
+    if (editorPage) {
+      paintedFooter_ = footerText;
+      paintedImeEnabled_ = imeEnabled_;
+      paintedImeRevision_ = pinyin_.revision();
+    }
+  }
 }
 void System::paintIme() {
   auto& words = pinyin_.candidates();
@@ -1332,7 +1361,10 @@ void System::tick() {
   auto minute = clockNow() / 60;
   if (minute != lastMinute_) {
     lastMinute_ = minute;
-    dirty = true;
+    // While typing, update the clock along with the next edit. Idle text
+    // and composition must not initiate a physical panel scan.
+    if (!acceptsPinyin())
+      dirty = true;
   }
 }
 }

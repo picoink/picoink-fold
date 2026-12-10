@@ -1,0 +1,112 @@
+#include "host.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <unistd.h>
+
+using namespace fold;
+namespace fs = std::filesystem;
+int main() {
+  char temp[] = "/tmp/fold-render-XXXXXX";
+  if (!mkdtemp(temp))
+    return 1;
+  fs::path root(temp);
+  try {
+    Canvas clipped;
+    clipped.rect(-8, -1, Width + 16, 4);
+    clipped.rect(0, 1, Width, 1, false);
+    for (int y = 0; y < Height; ++y)
+      for (int x = 0; x < Stride; ++x)
+        if (clipped.data()[y * Stride + x] != (y == 0 || y == 2 ? 255 : 0))
+          throw std::runtime_error("Clipped packed fill overwrote another row");
+    fs::create_directory(root / "prefs");
+    fs::create_directory(root / "live");
+    fs::create_directory(root / "reference");
+    openPreferences((root / "prefs").string());
+    setPreference("onboarded", "1");
+    Store a((root / "live").string()), b((root / "reference").string());
+    DesktopModule m1, m2;
+    System live(a, m1), reference(b, m2);
+    std::vector<uint8_t> previous(Height * Stride);
+    auto paint = [&]() {
+      auto beforeMinute = std::time(nullptr) / 60;
+      live.paint();
+      reference.paint(true);
+      auto image = live.screen().data();
+      // The two clocks may straddle a minute boundary while drawing the header.
+      size_t offset =
+          beforeMinute == std::time(nullptr) / 60 ? 0 : 132 * Stride;
+      if (std::memcmp(image + offset, reference.screen().data() + offset,
+                      previous.size() - offset))
+        throw std::runtime_error("Incremental and full renders differ");
+      auto &rows = live.changedRows();
+      for (int y = 0; y < Height; ++y)
+        if (!rows[y] && std::memcmp(image + y * Stride,
+                                    previous.data() + y * Stride, Stride))
+          throw std::runtime_error("Changed pixels outside damage mask");
+      std::memcpy(previous.data(), image, previous.size());
+      return std::count(rows.begin() + 132, rows.end(), true);
+    };
+    auto key = [&](int k) {
+      live.key(k);
+      reference.key(k);
+      return paint();
+    };
+    auto text = [&](std::string_view s) {
+      live.commitText(s);
+      reference.commitText(s);
+      return paint();
+    };
+    paint();
+    key(PM_ENTER);
+    text("会议记录 ");
+    if (text("𬺓") != 40 || key('n') != 136)
+      throw std::runtime_error(
+          "Single edit or pinyin repaint exceeded its band");
+    for (char c : std::string("ihao "))
+      key(c);
+    for (char c : std::string("shi=-2"))
+      key(c);
+    key(PM_ESCAPE); // unsaved changes dialog obscures the text
+    key(PM_ESCAPE);
+    key(PM_SAVE);
+    key(PM_ESCAPE);
+    std::string longLine;
+    for (int i = 0; i < 56; ++i)
+      longLine += "汉";
+    for (int i = 0; i < 28; ++i)
+      text(longLine + "ABC𬺓\r\n");
+    for (int i = 0; i < 3; ++i)
+      key(PM_PAGE_UP);
+    for (int i = 0; i < 22; ++i)
+      key(PM_DOWN);
+    key(PM_HOME);
+    key(PM_BACKSPACE);
+    key(PM_DELETE);
+    key(PM_END);
+    text("跨行");
+    for (int i = 0; i < 25; ++i)
+      key(PM_UP);
+    key(PM_SAVE);
+    key(PM_ENTER);
+    key(PM_ESCAPE);
+    // Large text and reopening a document invalidate the retained layout.
+    text("settings");
+    key(PM_ENTER);
+    key(PM_ENTER);
+    key(PM_ESCAPE);
+    text("/note.txt");
+    key(PM_ENTER);
+    key(PM_END);
+    text("大");
+    key(PM_DOWN);
+    key(PM_BACKSPACE);
+    key(PM_PAGE_DOWN);
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "%s\n", e.what());
+    fs::remove_all(root);
+    return 1;
+  }
+  fs::remove_all(root);
+}

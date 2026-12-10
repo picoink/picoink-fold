@@ -97,7 +97,7 @@ extern "C" void app_main() {
     bool zh = preference("language") != "en";
     error.text(56, 130, localized("Storage unavailable", zh), 2);
     error.text(56, 220, localized("Check the Fold partition table and existing volume.", zh));
-    fold_panel_update(error.data(), true);
+    fold_panel_update(error.data(), nullptr, true, esp_timer_get_time());
     ESP_LOGE("fold", "Storage mount failed");
     return;
   }
@@ -105,23 +105,31 @@ extern "C" void app_main() {
   Store volume("/storage");
   DeviceModule module;
   System os(volume, module);
-  SerialInput decoder([&](int k) { os.key(k); },
-                      [&](std::string_view text) { os.commitText(text); });
+  size_t coalescedPrefix = 0;
+  SerialInput decoder(
+      [&](int k) {
+        if (k != PM_REFRESH || !coalescedPrefix)
+          os.key(k);
+      },
+      [&](std::string_view text) { os.commitText(text); });
   const char* lastPage = nullptr;
-  int64_t lastInput = esp_timer_get_time(), retryAt = 0;
+  bool synchronized = false;
   for (;;) {
     uint8_t chunk[512];
     int n = uart_read_bytes(UART_NUM_0, chunk, 1, pdMS_TO_TICKS(15));
-    uint64_t now = esp_timer_get_time() / 1000;
+    const int64_t received = esp_timer_get_time();
+    uint64_t now = received / 1000;
     if (n > 0) {
-      lastInput = esp_timer_get_time();
       // Consume the current backlog as one editing batch. Bytes arriving
       // during the panel scan stay in UART0's interrupt-driven ring.
       size_t backlog = 0;
       uart_get_buffered_data_len(UART_NUM_0, &backlog);
       for (;;) {
-        for (int i = 0; i < n; ++i)
+        for (int i = 0; i < n; ++i) {
           decoder.byte(chunk[i], now);
+          if (coalescedPrefix)
+            --coalescedPrefix;
+        }
         if (!backlog)
           break;
         n = uart_read_bytes(UART_NUM_0, chunk, std::min(backlog, sizeof chunk), 0);
@@ -133,7 +141,6 @@ extern "C" void app_main() {
     decoder.poll(now);
     Kd1KeyPress press;
     while (kd1_take_key(&press)) {
-      lastInput = esp_timer_get_time();
       os.key(press.key == KD1_KEY_CENTER ? PM_REFRESH
              : press.key == KD1_KEY_LEFT ? PM_LEFT
                                          : PM_RIGHT);
@@ -143,17 +150,24 @@ extern "C" void app_main() {
       lastPage = os.pageName();
       ESP_LOGI("fold", "Page %s", lastPage);
     }
-    size_t pending = 0;
-    uart_get_buffered_data_len(UART_NUM_0, &pending);
-    bool idle =
-        fold_panel_partials() >= 30 && !pending && esp_timer_get_time() - lastInput >= 2000000;
-    if (!os.dirty && !os.refresh && !idle && !retryAt)
+    const bool full = os.refresh;
+    if (!full && (!synchronized || !os.dirty))
       continue;
-    if (retryAt && esp_timer_get_time() < retryAt)
-      continue;
-    os.paint();
-    bool ok = fold_panel_update(os.screen().data(), os.refresh || idle || retryAt != 0);
+    os.paint(full);
+    synchronized = fold_panel_update(os.screen().data(), os.changedRows().data(), full, received);
     os.refresh = false;
-    retryAt = ok ? 0 : esp_timer_get_time() + 250000;
+    if (!synchronized) {
+      ESP_LOGW("fold", "Display unverified. Edits retained; press Ctrl-R or center to redraw.");
+    } else if (full) {
+      // Refresh requests that arrived during this clean are already serviced.
+      // Keep every text byte and any navigation keys buffered alongside them.
+      uart_get_buffered_data_len(UART_NUM_0, &coalescedPrefix);
+      while (kd1_take_key(&press)) {
+        if (press.key == KD1_KEY_LEFT)
+          os.key(PM_LEFT);
+        if (press.key == KD1_KEY_RIGHT)
+          os.key(PM_RIGHT);
+      }
+    }
   }
 }

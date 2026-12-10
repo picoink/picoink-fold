@@ -81,6 +81,8 @@ Pinyin::Pinyin(Store& store) : store_(store) {
   }
 }
 void Pinyin::reset() {
+  if (!spelling_.empty())
+    ++revision_;
   spelling_.clear();
   candidates_.clear();
   first_ = 0;
@@ -100,6 +102,7 @@ void Pinyin::learn(const std::string& word) {
   store_.write(memoryPath, file);
 }
 void Pinyin::search() {
+  ++revision_;
   candidates_.clear();
   first_ = 0;
   std::string flat;
@@ -197,10 +200,13 @@ bool Pinyin::key(int k, std::string& commit) {
     return true;
   }
   if (k == '-' || k == '=') {
+    auto oldPage = first_;
     if (k == '-' && first_ >= pageSize)
       first_ -= pageSize;
     if (k == '=' && first_ + pageSize < candidates_.size())
       first_ += pageSize;
+    if (oldPage != first_)
+      ++revision_;
     return true;
   }
   if (k == ' ' || (k >= '1' && k <= '5')) {

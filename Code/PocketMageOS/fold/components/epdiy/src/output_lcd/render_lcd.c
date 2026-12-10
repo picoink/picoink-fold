@@ -75,11 +75,6 @@ static void IRAM_ATTR handle_lcd_frame_done(RenderContext_t* ctx) {
 
 static void IRAM_ATTR record_frame_end(RenderContext_t* ctx) {
     int64_t now = esp_timer_get_time();
-    uint32_t lines = epd_lcd_dma_lines();
-    if (lines < draw_stats.shortest_dma_lines || draw_stats.frames == 0)
-        draw_stats.shortest_dma_lines = lines;
-    if (lines > draw_stats.longest_dma_lines)
-        draw_stats.longest_dma_lines = lines;
     if (draw_stats.frames > 0) {
         uint32_t period = now - previous_frame_end;
         draw_stats.period_sum_us += period;
@@ -113,6 +108,18 @@ void lcd_do_update(RenderContext_t* ctx) {
             xSemaphoreTake(ctx->feed_done_smphr[i], portMAX_DELAY);
         }
 
+        EpdLcdFrameTrace trace = epd_lcd_finish_frame();
+        uint32_t lines = trace.final_rows;
+        if (draw_stats.frames == 1 || lines < draw_stats.shortest_dma_lines)
+            draw_stats.shortest_dma_lines = lines;
+        if (lines > draw_stats.longest_dma_lines) draw_stats.longest_dma_lines = lines;
+        bool late = trace.segments && trace.vsync_rows != lines;
+        if (late) ++draw_stats.reconciled_frames;
+        if (trace.sequence_errors || (trace.segments && lines != ctx->display_height)) {
+            ++draw_stats.transport_errors;
+            ctx->error |= EPD_DRAW_DMA_INCOMPLETE;
+        }
+        if (late || ctx->error || !k) draw_stats.trace = trace;
         ctx->current_frame++;
         if (ctx->error) {
             // DMA and both feeders have stopped. Discard any unsent lines

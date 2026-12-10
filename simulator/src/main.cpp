@@ -108,7 +108,8 @@ void protocol(System &os, const fs::path &out) {
       else if (op != "state")
         throw std::runtime_error("Unknown op: " + op);
       os.tick();
-      os.paint();
+      os.paint(os.refresh);
+      os.refresh = false;
       reply["ok"] = Json(true);
       reply["state"] = Json(state(os));
     } catch (const std::exception &e) {
