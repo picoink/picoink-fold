@@ -86,11 +86,11 @@ std::string join(const std::vector<std::string>& rows) {
     s += row + "\n";
   return s;
 }
-void icon(Canvas& canvas, const unsigned char* bits, int x, int y, int scale, bool ink) {
+void icon(Canvas& canvas, const unsigned char* bits, int x, int y, int scale) {
   for (int row = 0; row < 40; ++row)
     for (int col = 0; col < 40; ++col)
       if (bits[row * 5 + col / 8] & (128 >> (col % 8)))
-        canvas.rect(x + col * scale, y + row * scale, scale, scale, ink);
+        canvas.rect(x + col * scale, y + row * scale, scale, scale);
 }
 std::string shorten(std::string_view line, int width) {
   int used = 0;
@@ -1428,19 +1428,18 @@ void System::paint(bool force) {
         auto name = i < HomeCount ? label(Titles[int(HomeApps[i])]) : apps_.name(i - HomeCount + 1);
         if (name.empty())
           name = label("Slot") + " " + char('A' + i - HomeCount);
-        bool ink = selected_ != i;
-        if (!ink)
-          canvas_.rect(x, y, pitch - 12, 174);
+        if (selected_ == i)
+          canvas_.rect(x, y + 12, 6, 148);
         if (i < HomeCount)
-          icon(canvas_, Icons[i], x + 26, y + 25, 2, ink);
+          icon(canvas_, Icons[i], x + 26, y + 25, 2);
         else {
           auto data = apps_.icon(i - HomeCount + 1);
           if (data.size() == 200)
-            icon(canvas_, (const unsigned char*)data.data(), x + 26, y + 25, 2, ink);
+            icon(canvas_, (const unsigned char*)data.data(), x + 26, y + 25, 2);
           else
-            canvas_.text(x + 26, y + 90, std::string(1, char('A' + i - HomeCount)), 2, ink);
+            canvas_.text(x + 26, y + 90, std::string(1, char('A' + i - HomeCount)), 2);
         }
-        canvas_.text(x + 18, y + 150, shorten(name, (pitch - 32) / 2), 2, ink);
+        canvas_.text(x + 18, y + 150, shorten(name, (pitch - 32) / 2), 2);
       }
       canvas_.text(56, 910, "> " + command_);
       hint = "Type a command or choose an application";

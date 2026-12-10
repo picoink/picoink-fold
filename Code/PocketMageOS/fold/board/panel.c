@@ -22,7 +22,7 @@ typedef struct {
   const uint8_t (*quality)[64];
 } FoldProfile;
 static const FoldProfile fallback = {
-    A2_TEMP_LOW, A2_TEMP_HIGH, sizeof a2_lut / 64, sizeof recovery_lut / 64, a2_lut, recovery_lut};
+    A2_TEMP_LOW, A2_TEMP_HIGH, sizeof a2_lut / 64, sizeof recovery_lut / 64, a2_lut, recovery_lut, 0, NULL};
 static const FoldProfile* profile = &fallback;
 #if defined(FOLD_INDOOR_PROFILES) && defined(CONFIG_FOLD_ORIGINAL_V7)
 #include FOLD_INDOOR_PROFILES
@@ -64,10 +64,7 @@ void fold_panel_init(void) {
   frame.shown = heap_caps_calloc(pixels / 8, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   frame.pairs = heap_caps_aligned_alloc(16, pixels / 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   frame.dirty = heap_caps_calloc(frame.height, sizeof(bool), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  frame.quality_rows =
-      heap_caps_calloc(frame.height, sizeof(bool), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  ESP_ERROR_CHECK(frame.quality_rows && frame.shown && frame.pairs && frame.dirty ? ESP_OK
-                                                                                  : ESP_ERR_NO_MEM);
+  ESP_ERROR_CHECK(frame.shown && frame.pairs && frame.dirty ? ESP_OK : ESP_ERR_NO_MEM);
 }
 
 #ifdef CONFIG_FOLD_ORIGINAL_V7
@@ -137,6 +134,13 @@ static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
     phases.phases = profile->quality_count;
     phases.luts = profile->quality[0];
   }
+  if (pass != FOLD_A2_EDIT && pass != FOLD_A2_FULL) {
+    for (int i = 0; i < phases.phases; ++i)
+      if (phases.luts[64 * i + 4 * FOLD_PATCH_HOLD + 3] & 3) {
+        ESP_LOGE("fold", "Patch hold index drives the panel in phase %d", i);
+        return FOLD_SCAN_FAILED;
+      }
+  }
   const EpdWaveformPhases* ranges[] = {&phases};
   const EpdWaveformMode mode = {MODE_EPDIY_WHITE_TO_GL16, 1, ranges};
   const EpdWaveformMode* modes[] = {&mode};
@@ -191,25 +195,18 @@ static void end(void) {
 }
 static const FoldPanelIo io = {begin, scan, end};
 
-void fold_panel_condition_page(void) {
-  for (int y = 0; y < frame.height; ++y)
-    frame.quality_rows[y] = true;
-  frame.needs_settle = true;
-}
-
 bool fold_panel_needs_settle(void) {
-  return frame.needs_settle;
+  return fold_a2_cleanup_due(&frame);
 }
 
 bool fold_panel_settle(int64_t now) {
+  if (!fold_panel_needs_settle())
+    return frame.synchronized;
   batch_started = now;
   typing = false;
   settling = true;
-  unsigned rows = 0;
-  for (int y = 0; y < frame.height; ++y)
-    rows += frame.quality_rows[y];
   ESP_LOGI(
-      "fold", "quality rows=%u mode=%s phases=%d", rows,
+      "fold", "full cleanup transitions=%u mode=%s phases=%d", (unsigned)frame.transitions,
       profile->quality_count ? "GC16" : "INIT+A2",
       profile->quality_count ? profile->quality_count : profile->init_count + profile->edit_count);
   bool ok = fold_a2_settle(&frame, &io, profile->quality_count > 0);

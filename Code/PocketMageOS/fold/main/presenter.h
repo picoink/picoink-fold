@@ -33,9 +33,8 @@ class Presenter {
   unsigned published_ = 0;
   ScreenRows rows_{};
   bool busy_ = false, stop_ = false, settle_ = false, full_ = false;
-  bool writing_ = false, pageChanged_ = false;
-  const char* lastPage_ = nullptr;
+  bool writing_ = false;
   bool ok_ = true, failed_ = false, needsSettle_ = false;
-  int64_t oldest_ = 0, lastKey_ = 0, stamp_ = 0;
+  int64_t oldest_ = 0, lastKey_ = 0, lastFull_ = 0, stamp_ = 0;
 };
 }

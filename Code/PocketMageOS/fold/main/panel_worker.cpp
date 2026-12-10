@@ -46,8 +46,6 @@ void Presenter::worker(void* instance) {
     } else {
       fold_panel_track_edits(p.writing_);
       p.ok_ = fold_panel_update(p.pixels_, p.rows_.data(), p.full_, p.stamp_);
-      if (p.ok_ && p.pageChanged_)
-        fold_panel_condition_page();
     }
     p.needsSettle_ = fold_panel_needs_settle();
     xSemaphoreGive(p.done_);

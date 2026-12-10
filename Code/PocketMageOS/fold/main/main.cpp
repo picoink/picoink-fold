@@ -96,19 +96,22 @@ bool mountFiles() {
   return esp_vfs_fat_spiflash_mount_rw_wl("/storage", "storage", &config, &handle) == ESP_OK;
 }
 #ifndef CONFIG_FOLD_ORIGINAL_V7
-void pollBoardKeys(System& os, bool allowRefresh) {
+bool pollBoardKeys(System& os) {
+  bool input = false;
   Kd1KeyPress press;
   while (kd1_take_key(&press)) {
+    input = true;
     if (press.key == KD1_KEY_LEFT)
       os.key(PM_LEFT);
     else if (press.key == KD1_KEY_RIGHT)
       os.key(PM_RIGHT);
-    else if (press.key == KD1_KEY_CENTER && allowRefresh)
+    else if (press.key == KD1_KEY_CENTER)
       os.key(PM_REFRESH);
   }
+  return input;
 }
 #else
-void pollBoardKeys(System&, bool) {}
+bool pollBoardKeys(System&) { return false; }
 #endif
 }
 extern "C" void app_main() {
@@ -148,12 +151,12 @@ extern "C" void app_main() {
   for (;;) {
     auto batch = readUartBatch([&](uint8_t byte, int64_t t) { decoder.byte(byte, t / 1000); });
     decoder.poll(batch.received / 1000);
-    pollBoardKeys(os, true);
+    bool boardInput = pollBoardKeys(os);
     os.tick();
     if (os.pageName() != lastPage) {
       lastPage = os.pageName();
       ESP_LOGI("fold", "Page %s, writing size %d px", lastPage, os.textScale() * 24);
     }
-    presenter.poll(os, batch.received, batch.bytes != 0);
+    presenter.poll(os, batch.received, boardInput || batch.bytes != 0);
   }
 }

@@ -21,8 +21,7 @@ typedef struct {
   uint8_t* pairs;  // Two virtual transition indices per byte, left pixel in the low nibble.
   bool* dirty;
   bool synchronized;
-  bool* quality_rows;  // Union of rows actually driven since the last quality pass.
-  bool needs_settle;
+  uint32_t transitions;  // Verified A2 pixel changes since the last whole-screen recovery.
 } FoldA2Frame;
 
 typedef struct {
@@ -31,12 +30,17 @@ typedef struct {
   void (*end)(void);
 } FoldPanelIo;
 
+// Virtual index reserved as electrically neutral in all phases of a patch.
+enum { FOLD_PATCH_HOLD = 4 };
+
 // A null damage mask requests comparison of all rows. Only a verified full draw
 // establishes a baseline after startup or an unrecoverable scan failure.
 bool fold_a2_present(FoldA2Frame* frame, const uint8_t* image, const bool* damage, bool full,
                      const FoldPanelIo* io);
 
-// Recondition the affected bands to the verified image at panel quality.
+// Ordinary A2 edits carry no post-edit waveform. A full quality pass becomes
+// eligible only after three panel-equivalents of real black/white transitions.
+bool fold_a2_cleanup_due(const FoldA2Frame* frame);
 bool fold_a2_settle(FoldA2Frame* frame, const FoldPanelIo* io, bool has_gc16);
 
 #ifdef __cplusplus

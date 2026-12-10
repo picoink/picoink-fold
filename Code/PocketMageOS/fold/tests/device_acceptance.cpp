@@ -74,6 +74,25 @@ void deviceAcceptance(fold::Module& module) {
       return value;
     };
     draw("Welcome full A2");
+    verify(!fold_panel_needs_settle(), "Full refresh has no idle flash");
+    {
+      const uint8_t* welcome = os.screen().data();
+      std::vector<uint8_t> pattern(welcome, welcome + Height * Stride);
+      for (auto& byte : pattern)
+        byte ^= 0x11;
+      // Each scan reverses a quarter of the real panel. Eleven such edits
+      // stay differential; the twelfth reaches the production threshold.
+      bool threshold = true;
+      for (int n = 1; n <= 12 && threshold; ++n) {
+        auto target = n % 2 ? pattern.data() : welcome;
+        threshold = fold_panel_update(target, nullptr, false, esp_timer_get_time()) &&
+                    fold_panel_needs_settle() == (n == 12);
+      }
+      verify(threshold, "Three screen-equivalents of actual transitions");
+      verify(threshold && fold_panel_settle(esp_timer_get_time()) && !fold_panel_needs_settle() &&
+                 fold_panel_settle(esp_timer_get_time()),
+             "One full cleanup resets transition budget");
+    }
     send("\r\r\rtasks\rnnihao");
     draw("Task form and candidate bar");
     verify(!os.ime().candidates().empty() && os.ime().candidates().front() == "你好",
@@ -86,8 +105,8 @@ void deviceAcceptance(fold::Module& module) {
     send("\t\t\x7f"
          "4\x13");
     draw("Task list");
-    fold_panel_condition_page();
-    verify(fold_panel_settle(esp_timer_get_time()), "Task page quality refresh");
+    verify(!fold_panel_needs_settle() && fold_panel_settle(esp_timer_get_time()),
+           "Task navigation stays differential");
     auto tasks = contents("/sys/tasks.txt");
     verify(tasks.rfind("你好|", 0) == 0 && tasks.find("|4|0") != tasks.npos,
            "Task name and priority on FAT");
@@ -179,23 +198,9 @@ void deviceAcceptance(fold::Module& module) {
                 os.key(PM_BACKSPACE);
               });
     }
-    // Accumulate the modified bands and resume typing while the quality scan owns them.
     if (drawn) {
-      drawn =
-          draw("ink", [&] { os.commitText("目"); }) && draw("erase", [&] { os.key(PM_BACKSPACE); });
-      vTaskDelay(pdMS_TO_TICKS(1300));
-      presenter.poll(os, esp_timer_get_time(), false);
-      verify(presenter.busy(), "Idle text quality pass started");
-      drawn &= draw("during_cleanup", [&] { os.commitText("新"); });
-      drawn &= draw("after_cleanup", [&] { os.key(PM_BACKSPACE); });
-      vTaskDelay(pdMS_TO_TICKS(1300));
-      presenter.poll(os, esp_timer_get_time(), false);
-      verify(presenter.busy(), "Local quality refresh scheduled after typing");
-      while (presenter.busy()) {
-        vTaskDelay(1);
-        presenter.poll(os, esp_timer_get_time(), false);
-      }
-      drawn &= !presenter.failed();
+      drawn = draw("ink", [&] { os.commitText("目"); }) &&
+              draw("erase", [&] { os.key(PM_BACKSPACE); });
     }
     std::string actual;
     os.key(PM_SAVE);
@@ -245,6 +250,9 @@ void deviceAcceptance(fold::Module& module) {
       if (burst.failed())
         break;
     }
+    vTaskDelay(pdMS_TO_TICKS(3200));
+    burst.poll(os, esp_timer_get_time(), false);
+    verify(!fold_panel_needs_settle() && !burst.busy(), "200 inputs then idle without a cleanup");
     std::string expected, actual;
     for (int i = 0; i < 100; ++i)
       expected += char('A' + i % 4);

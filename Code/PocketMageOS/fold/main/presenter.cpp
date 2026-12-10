@@ -3,7 +3,8 @@
 #include <cstring>
 
 namespace fold {
-constexpr int64_t idleUs = 1200000;
+constexpr int64_t cleanupIdleUs = 3000000;
+constexpr int64_t cleanupIntervalUs = 60000000;
 void Presenter::poll(System& os, int64_t now, bool input) {
   if (input)
     lastKey_ = now;
@@ -16,6 +17,8 @@ void Presenter::poll(System& os, int64_t now, bool input) {
     failed_ = !ok_;
     if (failed_)
       reportFailure();
+    else if (full_ || settle_)
+      lastFull_ = now;
   }
   if (failed_ && !os.refresh)
     return;
@@ -31,8 +34,6 @@ void Presenter::poll(System& os, int64_t now, bool input) {
         memcpy(pixels_ + y * Stride, os.screen().data() + y * Stride, Stride);
     stamp_ = oldest_ ? oldest_ : now;
     writing_ = os.writingSurface();
-    pageChanged_ = os.pageName() != lastPage_;
-    lastPage_ = os.pageName();
     settle_ = false;
     if (!lastKey_)
       lastKey_ = now;
@@ -40,7 +41,8 @@ void Presenter::poll(System& os, int64_t now, bool input) {
     ++published_;
     traceSubmit();
     dispatch();
-  } else if (needsSettle_ && lastKey_ && now - lastKey_ >= idleUs) {
+  } else if (needsSettle_ && lastKey_ && now - lastKey_ >= cleanupIdleUs &&
+             now - lastFull_ >= cleanupIntervalUs) {
     settle_ = true;
     stamp_ = now;
     dispatch();

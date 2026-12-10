@@ -20,7 +20,7 @@ std::array<uint8_t, 4 * shown.size()> pairs{};
 bool dirty[shown.size()]{};
 FoldA2Frame frame{
     8,    static_cast<int>(shown.size()), shown.data(), pairs.data(), dirty,
-    false};
+    false, 0};
 std::vector<FoldA2Pass> scans;
 std::vector<FoldScanResult> outcomes;
 unsigned begins = 0, ends = 0;
@@ -37,18 +37,31 @@ bool begin(bool clear) {
 FoldScanResult scan(const FoldA2Frame *f, FoldA2Pass pass) {
   CHECK(powered && cleaned == (pass == FOLD_A2_FULL));
   for (int y = 0; y < f->height; ++y) {
+    bool editRecovery = !scans.empty() && scans.front() == FOLD_A2_EDIT;
+    if (pass == FOLD_A2_SETTLE ||
+        ((pass == FOLD_A2_REPAIR_WHITE || pass == FOLD_A2_REPAIR_TEXT) && !editRecovery))
+      CHECK(f->dirty[y]);
     if (!f->dirty[y])
       continue;
     for (int x = 0; x < f->width; ++x) {
       int mask = 128 >> x;
-      unsigned oldWhite = pass == FOLD_A2_EDIT ? !(shown[y] & mask) : 1;
-      unsigned expected = pass == FOLD_A2_REPAIR_WHITE
-                              ? 0
-                              : 2 * oldWhite + !(desired[y] & mask);
-      if (pass == FOLD_A2_SETTLE) {
-        unsigned code = (f->pairs[4 * y + x / 2] >> (4 * (x % 2))) & 15;
-        CHECK(code == ((shown[y] & mask) ? 0u : 3u));
-        continue;
+      bool edit = pass == FOLD_A2_EDIT || pass == FOLD_A2_FULL;
+      unsigned expected;
+      if (edit) {
+        unsigned oldWhite = pass == FOLD_A2_EDIT ? !(shown[y] & mask) : 1;
+        expected = 2 * oldWhite + !(desired[y] & mask);
+      } else {
+        unsigned selected = editRecovery ? shown[y] ^ desired[y] : 255;
+        unsigned target = editRecovery ? desired[y] : shown[y];
+        expected = FOLD_PATCH_HOLD;
+        if (selected & mask) {
+          if (pass == FOLD_A2_SETTLE)
+            expected = (target & mask) ? 0 : 3;
+          else if (pass == FOLD_A2_REPAIR_WHITE)
+            expected = 0;
+          else
+            expected = (target & mask) ? 2 : 3;
+        }
       }
       CHECK(((f->pairs[4 * y + x / 2] >> (4 * (x % 2))) & 15u) == expected);
     }
@@ -145,35 +158,61 @@ int main() {
     CHECK(update(true, {FOLD_SCAN_OK}));
     CHECK(shown == previous);
   }
-  bool qualityRows[5]{};
-  frame.quality_rows = qualityRows;
+  auto settle = [&](bool gc, std::initializer_list<FoldScanResult> results,
+                    bool success = true) {
+    outcomes = results;
+    scans.clear();
+    CHECK(fold_a2_settle(&frame, &io, gc) == success);
+    CHECK(scans.size() == outcomes.size() && !powered && begins == ends);
+  };
+  // Every real reversal counts even if the text returns to its initial state.
+  // Re-submitting the same frame or an undamaged row must never accumulate wear.
+  const unsigned threshold = frame.width * frame.height * 3;
   desired[2] ^= 0xc0;
-  CHECK(update(false, {FOLD_SCAN_OK}) && frame.needs_settle && qualityRows[2]);
+  CHECK(update(false, {FOLD_SCAN_OK}) && frame.transitions == 2);
+  CHECK(update(false, {}) && frame.transitions == 2);
   desired[4] ^= 0x81;
-  CHECK(update(false, {FOLD_SCAN_OK}) && qualityRows[2] && qualityRows[4]);
-  outcomes = {FOLD_SCAN_OK};
-  scans.clear();
-  CHECK(fold_a2_settle(&frame, &io, true));
-  CHECK(scans == std::vector<FoldA2Pass>{FOLD_A2_SETTLE});
-  CHECK(!frame.needs_settle && shown == desired && !qualityRows[2] &&
-        !qualityRows[4]);
-  desired[4] ^= 0x55; // New input during conditioning.
-  CHECK(update(false, {FOLD_SCAN_OK}) && shown == desired);
-  outcomes = {FOLD_SCAN_UNDERRUN, FOLD_SCAN_OK, FOLD_SCAN_OK};
-  scans.clear();
-  CHECK(fold_a2_settle(&frame, &io, true) && shown == desired);
-  desired[1] ^= 0x20;
-  CHECK(update(false, {FOLD_SCAN_OK}));
-  outcomes = {FOLD_SCAN_FAILED};
-  scans.clear();
-  auto beforeSettle = shown;
-  CHECK(!fold_a2_settle(&frame, &io, true) && shown == beforeSettle);
-  CHECK(!update(false, {}));
+  CHECK(update(false, {}, rows) && frame.transitions == 2);
+  CHECK(update(false, {FOLD_SCAN_OK}) && frame.transitions == 4);
+  desired[2] ^= 0x80;
+  CHECK(update(false, {FOLD_SCAN_OK}) && frame.transitions == 5);
+  settle(true, {});
+  for (unsigned count = 6; count < threshold; ++count) {
+    desired[1] ^= 1;
+    CHECK(update(false, {FOLD_SCAN_OK}) && frame.transitions == count);
+    CHECK(!fold_a2_cleanup_due(&frame));
+    settle(false, {});
+  }
+  desired[1] ^= 1;
+  CHECK(update(false, {FOLD_SCAN_OK}) && fold_a2_cleanup_due(&frame));
+  desired[2] ^= 0xff;
+  CHECK(update(false, {FOLD_SCAN_OK}) && frame.transitions == threshold);
+  settle(true, {FOLD_SCAN_OK});
+  CHECK(!frame.transitions && shown == desired);
+  settle(true, {});
+  // Every masked position on an underrun, including stable black neighbours.
+  for (unsigned bits = 1; bits < 256; ++bits) {
+    desired[1] ^= bits;
+    CHECK(update(false, {FOLD_SCAN_UNDERRUN, FOLD_SCAN_OK, FOLD_SCAN_OK}));
+    CHECK(frame.transitions == 0 && desired == shown);
+  }
+  for (bool gc : {false, true}) {
+    for (int n = 0; n < 3; ++n) {
+      for (auto& byte : desired)
+        byte ^= 255;
+      CHECK(update(false, {FOLD_SCAN_OK}));
+    }
+    CHECK(fold_a2_cleanup_due(&frame));
+    if (gc)
+      settle(true, {FOLD_SCAN_UNDERRUN, FOLD_SCAN_OK, FOLD_SCAN_OK});
+    else
+      settle(false, {FOLD_SCAN_OK, FOLD_SCAN_OK});
+    CHECK(!frame.transitions && shown == desired);
+  }
+  frame.transitions = threshold;
+  settle(true, {FOLD_SCAN_FAILED}, false);
+  CHECK(frame.transitions == threshold && shown == desired && !update(false, {}));
   CHECK(update(true, {FOLD_SCAN_OK}));
-  CHECK(std::all_of(qualityRows, qualityRows + 5,
-                    [](bool pending) { return pending; }));
-  outcomes = {FOLD_SCAN_OK, FOLD_SCAN_OK};
-  scans.clear();
-  CHECK(fold_a2_settle(&frame, &io, false));
-  CHECK(!frame.needs_settle && shown == desired);
+  CHECK(!frame.transitions);
+  settle(false, {});
 }
