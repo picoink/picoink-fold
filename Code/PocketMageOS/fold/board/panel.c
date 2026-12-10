@@ -17,7 +17,12 @@ static FoldA2Frame frame;
 static int64_t batch_started;
 
 void fold_panel_init(void) {
+#ifdef CONFIG_FOLD_ORIGINAL_V7
+  ESP_LOGI("fold", "Board: original EPDiy V7 (PCA9535/TPS65185)");
+  epd_init(&epd_board_v7, &ED060KD1, EPD_LUT_64K);
+#else
   epd_init(&epd_board_v7_gpio46, &ED060KD1, EPD_LUT_64K);
+#endif
   frame.width = epd_width();
   frame.height = epd_height();
   const size_t pixels = (size_t)frame.width * frame.height;
@@ -27,13 +32,36 @@ void fold_panel_init(void) {
   ESP_ERROR_CHECK(frame.shown && frame.pairs && frame.dirty ? ESP_OK : ESP_ERR_NO_MEM);
 }
 
-static void begin(bool full) {
+#ifdef CONFIG_FOLD_ORIGINAL_V7
+static bool rails_ready(const char* stage, esp_err_t err, const EpdV7PowerStatus* s, bool log_ok) {
+  // TPS65185 INT2[7:1] = rail faults, INT1[6,2] = thermal shutdown / VIN undervoltage.
+  bool ok = err == ESP_OK && (s->power_good & 0xfa) == 0xfa && !(s->interrupt2 & 0xfe) &&
+            !(s->interrupt1 & 0x44);
+  if (!ok || log_ok)
+    ESP_LOGI("fold", "%s power: %s PG=%#x INT1=%#x INT2=%#x ok=%d", stage, esp_err_to_name(err),
+             (unsigned)s->power_good, (unsigned)s->interrupt1, (unsigned)s->interrupt2, ok);
+  return ok;
+}
+#endif
+
+static bool begin(bool full) {
+#ifdef CONFIG_FOLD_ORIGINAL_V7
+  EpdV7PowerStatus s = {-1, -1, -1, -1};
+  esp_err_t err = epd_poweron_v7_with_status(&s);
+  if (!rails_ready("startup", err, &s, full)) {
+    if (err == ESP_OK)
+      epd_poweroff();
+    return false;
+  }
+#else
   epd_poweron();
+#endif
   if (full) {
     epd_lcd_set_split_frame(false);
     epd_set_lcd_pixel_clock_MHz(10);
     epd_clear_area_cycles(epd_full_screen(), 1, 12);
   }
+  return true;
 }
 
 static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
@@ -55,6 +83,12 @@ static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
       screen, f->pairs, screen, MODE_EPDIY_WHITE_TO_GL16 | MODE_PACKING_2PPB | PREVIOUSLY_WHITE,
       A2_TEMP_LOW, f->dirty, NULL, &waveform);
   EpdLcdDrawStats s = epd_lcd_last_draw_stats();
+#ifdef CONFIG_FOLD_ORIGINAL_V7
+  EpdV7PowerStatus power = {-1, -1, -1, -1};
+  esp_err_t err = epd_v7_read_power_status(&power);
+  if (!rails_ready("after-scan", err, &power, pass == FOLD_A2_FULL))
+    return FOLD_SCAN_FAILED;
+#endif
   bool verified = s.first_scan_us >= start && !s.transport_errors &&
                   s.shortest_dma_lines == f->height && s.longest_dma_lines == f->height;
   bool timing = s.shortest_us >= 11176 && s.longest_us <= 12353;

@@ -2,8 +2,11 @@
 #include "locale_zh.h"
 #include "panel.h"
 #include "system.h"
+#include "sdkconfig.h"
 extern "C" {
+#ifndef CONFIG_FOLD_ORIGINAL_V7
 #include "demo_keys.h"
+#endif
 #include "esp_elf.h"
 }
 #include <sys/stat.h>
@@ -86,6 +89,21 @@ bool mountFiles() {
   static wl_handle_t handle = WL_INVALID_HANDLE;
   return esp_vfs_fat_spiflash_mount_rw_wl("/storage", "storage", &config, &handle) == ESP_OK;
 }
+#ifndef CONFIG_FOLD_ORIGINAL_V7
+void pollBoardKeys(System& os, bool allowRefresh) {
+  Kd1KeyPress press;
+  while (kd1_take_key(&press)) {
+    if (press.key == KD1_KEY_LEFT)
+      os.key(PM_LEFT);
+    else if (press.key == KD1_KEY_RIGHT)
+      os.key(PM_RIGHT);
+    else if (press.key == KD1_KEY_CENTER && allowRefresh)
+      os.key(PM_REFRESH);
+  }
+}
+#else
+void pollBoardKeys(System&, bool) {}
+#endif
 }
 extern "C" void app_main() {
   setenv("TZ", "UTC", 1);
@@ -101,7 +119,9 @@ extern "C" void app_main() {
     ESP_LOGE("fold", "Storage mount failed");
     return;
   }
+#ifndef CONFIG_FOLD_ORIGINAL_V7
   kd1_keys_init();
+#endif
   Store volume("/storage");
   DeviceModule module;
   System os(volume, module);
@@ -139,12 +159,7 @@ extern "C" void app_main() {
       }
     }
     decoder.poll(now);
-    Kd1KeyPress press;
-    while (kd1_take_key(&press)) {
-      os.key(press.key == KD1_KEY_CENTER ? PM_REFRESH
-             : press.key == KD1_KEY_LEFT ? PM_LEFT
-                                         : PM_RIGHT);
-    }
+    pollBoardKeys(os, true);
     os.tick();
     if (os.pageName() != lastPage) {
       lastPage = os.pageName();
@@ -157,17 +172,12 @@ extern "C" void app_main() {
     synchronized = fold_panel_update(os.screen().data(), os.changedRows().data(), full, received);
     os.refresh = false;
     if (!synchronized) {
-      ESP_LOGW("fold", "Display unverified. Edits retained; press Ctrl-R or center to redraw.");
+      ESP_LOGW("fold", "Display unverified. Edits retained; press Ctrl-R to redraw.");
     } else if (full) {
       // Refresh requests that arrived during this clean are already serviced.
       // Keep every text byte and any navigation keys buffered alongside them.
       uart_get_buffered_data_len(UART_NUM_0, &coalescedPrefix);
-      while (kd1_take_key(&press)) {
-        if (press.key == KD1_KEY_LEFT)
-          os.key(PM_LEFT);
-        if (press.key == KD1_KEY_RIGHT)
-          os.key(PM_RIGHT);
-      }
+      pollBoardKeys(os, false);
     }
   }
 }

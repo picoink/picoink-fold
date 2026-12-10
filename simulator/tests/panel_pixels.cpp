@@ -24,12 +24,15 @@ FoldA2Frame frame{
 std::vector<FoldA2Pass> scans;
 std::vector<FoldScanResult> outcomes;
 unsigned begins = 0, ends = 0;
-bool powered = false, cleaned = false;
-void begin(bool clear) {
+bool powered = false, cleaned = false, powerAvailable = true;
+bool begin(bool clear) {
   CHECK(!powered);
+  if (!powerAvailable)
+    return false;
   powered = true;
   cleaned = clear;
   ++begins;
+  return true;
 }
 FoldScanResult scan(const FoldA2Frame *f, FoldA2Pass pass) {
   CHECK(powered && cleaned == (pass == FOLD_A2_FULL));
@@ -87,6 +90,15 @@ int main() {
   CHECK(!update(false, {}));
   CHECK(update(true, {FOLD_SCAN_OK}));
   CHECK(scans.front() == FOLD_A2_FULL);
+  powerAvailable = false;
+  desired[0] = 1;
+  CHECK(!update(false, {}));
+  CHECK(!frame.synchronized && shown[0] == 0);
+  CHECK(!update(true, {}));
+  powerAvailable = true;
+  CHECK(!update(false, {}));
+  desired[0] = 0;
+  CHECK(update(true, {FOLD_SCAN_OK}));
   CHECK(update(false, {}));
   bool rows[] = {false, true, false, false, false};
   for (unsigned old = 0; old <= 255; ++old) {

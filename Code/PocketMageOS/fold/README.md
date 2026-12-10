@@ -96,7 +96,15 @@ cd Code/PocketMageOS/fold
 idf.py build
 ```
 
-The project uses 16 MiB flash, 8 MiB octal PSRAM at 80 MHz, a 64-byte cache line and the in-tree EPDiy V7 GPIO46 driver. UART0 decodes UTF-8 incrementally across reads. Existing IDF configurations must select FatFs UTF-8 API encoding and heap-based long filenames in menuconfig. Disable software flow control to receive Ctrl-S in a serial terminal. The GPIO19 ladder maps left/right to navigation and the center key to full refresh. The GPIO46 target uses the ED060KD1C2 A2 profile described below.
+The default build targets the GPIO46-compatible board. For the original EPDiy V7 with a PCA9535 and TPS65185, run the following from `Code/PocketMageOS/fold`. The separate SDK configuration keeps the board selection specific to this build.
+
+```sh
+idf.py -B build-v7 -D SDKCONFIG="$PWD/build-v7/sdkconfig" \
+    -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v7' build
+idf.py -B build-v7 -p PORT flash
+```
+
+Both boards use 16 MiB flash, 8 MiB octal PSRAM at 80 MHz, a 64-byte cache line and the ED060KD1C2 A2 profile. UART0 decodes UTF-8 incrementally across reads. Existing IDF configurations must select FatFs UTF-8 API encoding and heap-based long filenames in menuconfig. Disable software flow control to receive Ctrl-S in a serial terminal. Use Ctrl-R for a full refresh. The GPIO46 board also has a GPIO19 ladder for left/right navigation and center-key refresh. The original V7 checks the power-good and fault registers before driving the panel and after each scan. A failed check powers down the panel and leaves the document available for a manual redraw.
 
 `partitions.csv` places the 6 MiB factory app at 0x10000, the wear-levelled FAT volume at 0x610000 and the 64 KiB coredump at 0xff0000. A blank volume is formatted on first boot. To prepopulate an image, put the device package under `apps/` in a seed directory and rebuild.
 
@@ -112,9 +120,9 @@ idf.py -D FOLD_STORAGE_SOURCE=/tmp/fold-seed build
 
 正文保留上次显示的文字行和光标位置，标准字号下单行编辑只重绘 40 行像素。拼音候选栏占底部 136 行。切换页面或关闭遮住正文的对话框会重建画面。USB 串口在面板扫描期间继续接收字节，下一批输入合并显示。停打后保持当前画面，编辑页时钟随下一次操作更新。
 
-GPIO46 板沿用 `ed060kd1_serial` 的 ED060KD1C2 校准。默认温区为 9°C 至低于 12°C，40 MHz 下一帧分两段各扫描 536 行。每批变化使用 23 帧差分驱动加 1 帧保持，原色像素保持中性。启动、Ctrl-R 或中键执行 10 MHz 清屏和 A2 重绘。其他环境温度可在构建时传入该温度对应的 A2/INIT 校准头文件，例如 `idf.py -D FOLD_A2_PROFILE=/absolute/path/kd1_a2.h build`。
+原版 V7 和 GPIO46 兼容板都沿用 `ed060kd1_serial` 的 ED060KD1C2 校准。默认温区为 9°C 至低于 12°C，40 MHz 下一帧分两段各扫描 536 行。每批变化使用 23 帧差分驱动加 1 帧保持，原色像素保持中性。启动或 Ctrl-R 执行 10 MHz 清屏和 A2 重绘。GPIO46 兼容板也支持按中键重绘。其他环境温度可在构建时传入该温度对应的 A2/INIT 校准头文件，例如 `idf.py -D FOLD_A2_PROFILE=/absolute/path/kd1_a2.h build`。
 
-驱动核对帧周期、两次 VSYNC 和最终 DMA 描述符。可定位的供数缺行只对本次驱动过的行回白并重绘一次。扫描状态无法确认时，固件保留文稿并等待 Ctrl-R 或中键重新同步。
+驱动核对帧周期、两次 VSYNC 和最终 DMA 描述符。可定位的供数缺行只对本次驱动过的行回白并重绘一次。扫描状态无法确认时，固件保留文稿并等待手动重绘。
 
 ## 中文版本本地验收
 

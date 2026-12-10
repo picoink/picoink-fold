@@ -42,7 +42,10 @@ bool fold_a2_present(FoldA2Frame* f, const uint8_t* image, const bool* damage, b
   if (!any && !full)
     return true;
 
-  io->begin(full);
+  if (!io->begin(full)) {
+    f->synchronized = false;
+    return false;
+  }
   FoldScanResult result = io->scan(f, full ? FOLD_A2_FULL : FOLD_A2_EDIT);
   if (!full && result == FOLD_SCAN_UNDERRUN) {
     // The FIFO sent neutral pixels on a verified transport. Only previously

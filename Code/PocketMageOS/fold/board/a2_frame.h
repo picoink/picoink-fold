@@ -18,7 +18,7 @@ typedef struct {
 } FoldA2Frame;
 
 typedef struct {
-  void (*begin)(bool clear);
+  bool (*begin)(bool clear);  // On failure the panel is already powered down.
   FoldScanResult (*scan)(const FoldA2Frame* frame, FoldA2Pass pass);
   void (*end)(void);
 } FoldPanelIo;

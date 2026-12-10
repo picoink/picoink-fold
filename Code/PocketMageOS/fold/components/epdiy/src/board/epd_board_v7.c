@@ -209,21 +209,29 @@ static void epd_board_set_ctrl(epd_ctrl_state_t* state, const epd_ctrl_state_t* 
 
 static void epd_board_poweroff(epd_ctrl_state_t* state);
 
-static void read_power_status(EpdV7PowerStatus* status) {
+esp_err_t epd_v7_read_power_status(EpdV7PowerStatus* status) {
+    if (status == NULL)
+        return ESP_ERR_INVALID_ARG;
+    if (epd_current_board() != &epd_board_v7 || !config_reg.wakeup)
+        return ESP_ERR_INVALID_STATE;
     // Fault bits clear on read. Sample them once, before poweroff resets the PMIC.
     const uint8_t regs[] = { TPS_REG_ENABLE, TPS_REG_PG, TPS_REG_INT1, TPS_REG_INT2 };
     int* values[]
         = { &status->enable, &status->power_good, &status->interrupt1, &status->interrupt2 };
+    esp_err_t result = ESP_OK;
     for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
         uint8_t value;
         esp_err_t err = i2c_master_transmit_receive(config_reg.i2c.tps, &regs[i], 1, &value, 1, 20);
         *values[i] = err == ESP_OK ? value : -1;
+        if (result == ESP_OK)
+            result = err;
     }
+    return result;
 }
 
 static esp_err_t poweron_timeout(epd_ctrl_state_t* state, EpdV7PowerStatus* status) {
-    EpdV7PowerStatus snapshot;
-    read_power_status(&snapshot);
+    EpdV7PowerStatus snapshot = { -1, -1, -1, -1 };
+    epd_v7_read_power_status(&snapshot);
     epd_board_poweroff(state);
     if (status != NULL) {
         *status = snapshot;
@@ -292,7 +300,11 @@ static esp_err_t poweron_checked(epd_ctrl_state_t* state, EpdV7PowerStatus* stat
         vTaskDelay(1);
     }
     if (status != NULL) {
-        read_power_status(status);
+        esp_err_t err = epd_v7_read_power_status(status);
+        if (err != ESP_OK) {
+            epd_board_poweroff(state);
+            return err;
+        }
     }
     return ESP_OK;
 }

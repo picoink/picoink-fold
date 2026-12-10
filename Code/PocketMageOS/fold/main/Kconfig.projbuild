@@ -1,0 +1,10 @@
+menu "Fold hardware"
+
+config FOLD_ORIGINAL_V7
+    bool "Original EPDiy V7 with PCA9535 and TPS65185"
+    default n
+    help
+        Select the original V7 power controller and UART keyboard.
+        The GPIO46-compatible board uses direct power control and GPIO19 keys.
+
+endmenu
