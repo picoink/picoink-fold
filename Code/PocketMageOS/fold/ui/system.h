@@ -6,13 +6,14 @@
 #include "editor.h"
 #include "pinyin.h"
 #include "script.h"
+#include "wifi.h"
 namespace fold {
 enum class Page {
   Home,
   Text,
   Files,
   USB,
-  Comm,
+  Wifi,
   Settings,
   Tasks,
   Calendar,
@@ -33,7 +34,19 @@ class System {
     return chinese_;
   }
   bool imeEnabled() const {
-    return imeEnabled_;
+    return commandFocus() ? commandIme_ : imeEnabled_;
+  }
+  const std::string& wifiStatus() const {
+    return wifi_.status;
+  }
+  const std::string& wifiIp() const {
+    return wifi_.ip;
+  }
+  int selection() const {
+    return selected_;
+  }
+  int textScale() const {
+    return editor_.scale;
   }
   const Pinyin& ime() const {
     return pinyin_;
@@ -63,9 +76,28 @@ class System {
   Pinyin pinyin_;
   bool chinese_ = true, imeEnabled_ = true, composePrompt_ = false;
   bool acceptsPinyin() const;
+  bool commandFocus() const;
+  Wifi wifi_;
+  bool passwordPrompt_ = false;
+  std::vector<AccessPoint> networks_;
+  std::string selectedNetwork_;
+  void wifiMenu();
+  void wifiActivate();
+  bool commandIme_ = false;
+  int taskField_ = -1;
+  void selectTaskField(int index);
+  void saveTask();
+  void paintTaskForm();
+  int listTop() const;
+  int listPitch() const;
+  int visibleItems() const;
+  bool browsingOutline_ = false;
+  std::vector<uint32_t> headings_;
+  void changeSize();
+  std::string positionKey() const;
   std::string label(std::string_view text) const;
   void paintIme();
-  Page page_;
+  Page page_ = Page::Home;
   Editor editor_;
   ScreenRows changedRows_{};
   bool retainedEditor_ = false, paintedImeEnabled_ = false;
@@ -93,6 +125,7 @@ class System {
   void records();
   void editRecord(bool existing);
   void recordField(size_t index);
+  void writeRecord();
   std::vector<std::string> recordFields_;
   std::string originalRecord_;
   bool readingDefinition_ = false;
@@ -114,7 +147,7 @@ class System {
   void calendar(int delta);
   void journal();
   void changeFile();
-  void listPaint(int top = 180);
+  void listPaint();
   void info(const std::string& text);
   void heading(std::string_view title);
   void footer(std::string_view hint);

@@ -1,12 +1,118 @@
 #include "editor.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "fold_utf8.h"
 #include "pm_fold.h"
 namespace fold {
-static constexpr int Margin = 56, Top = 154, Bottom = Height - 144;
+static constexpr int Margin = 36, Top = 138, Bottom = Height - 138, LinePitch = 32;
+namespace {
+struct Mark {
+  char kind = 0;
+  size_t length = 0;
+};
+Mark marker(std::string_view s) {
+  if (s.substr(0, 6) == "- [ ] ")
+    return {'t', 6};
+  if (s.substr(0, 6) == "- [x] " || s.substr(0, 6) == "- [X] ")
+    return {'x', 6};
+  if (s.substr(0, 2) == "> ")
+    return {'q', 2};
+  if (s.substr(0, 2) == "- " || s.substr(0, 2) == "* " || s.substr(0, 2) == "+ ")
+    return {'b', 2};
+  size_t n = 0;
+  while (n < s.size() && s[n] == '#')
+    ++n;
+  if (n && n <= 6 && n < s.size() && s[n] == ' ')
+    return {n == 1 ? 'H' : 'h', n + 1};
+  n = 0;
+  while (n < s.size() && s[n] >= '0' && s[n] <= '9' && n < 9)
+    ++n;
+  if (n && s.substr(n, 2) == ". ")
+    return {'n', n + 2};
+  return {};
+}
+}
+size_t Editor::lineStart(size_t pos) const {
+  if (!pos)
+    return 0;
+  return text_.find_last_of("\r\n", pos - 1) + 1;
+}
+size_t Editor::lineEnd(size_t pos) const {
+  return std::min(text_.size(), text_.find_first_of("\r\n", pos));
+}
+bool Editor::literal(size_t pos) const {
+  while (fenceScan_ <= pos && fenceScan_ < text_.size()) {
+    auto start = fenceScan_, end = lineEnd(start);
+    std::string_view line(text_.data() + start, end - start);
+    size_t i = 0;
+    while (i < line.size() && i < 3 && line[i] == ' ')
+      ++i;
+    line.remove_prefix(i);
+    if (line.size() >= 3 && (line[0] == '~' || line[0] == 96)) {
+      size_t len = line.find_first_not_of(line[0]);
+      len = std::min(len, line.size());
+      if (len >= 3) {
+        if (fences_.empty() || fences_.back().second.empty())
+          fences_.emplace_back(start, std::string(line.substr(0, len)));
+        else if (line[0] == fences_.back().second[0] && len >= fences_.back().second.size() &&
+                 line.find_first_not_of(" \t", len) == line.npos)
+          fences_.emplace_back(start, std::string());
+      }
+    }
+    fenceScan_ = end < text_.size() ? nextCharacter(end) : std::string::npos;
+  }
+  auto it = std::upper_bound(fences_.begin(), fences_.end(), pos,
+                             [](size_t n, const auto& f) { return n < f.first; });
+  return it != fences_.begin() && !(--it)->second.empty();
+}
+void Editor::jump(size_t pos) {
+  cursor_ = std::min(pos, text_.size());
+  while (cursor_ < text_.size() && (static_cast<unsigned char>(text_[cursor_]) & 0xc0) == 0x80)
+    --cursor_;
+  if (cursor_ && cursor_ < text_.size() && text_[cursor_] == '\n' && text_[cursor_ - 1] == '\r')
+    --cursor_;
+  layoutDirty_ = true;
+  trailingEdge_ = false;
+}
+bool Editor::find(std::string_view query) {
+  if (query.empty())
+    return false;
+  size_t pos = text_.find(query, cursor_ < text_.size() ? nextCharacter(cursor_) : 0);
+  if (pos == text_.npos)
+    pos = text_.find(query);
+  if (pos == text_.npos)
+    return false;
+  jump(pos);
+  return true;
+}
+std::vector<uint32_t> Editor::outline() const {
+  std::vector<uint32_t> rows;
+  for (size_t pos = 0; pos < text_.size();) {
+    size_t end = lineEnd(pos);
+    std::string_view line(text_.data() + pos, end - pos);
+    Mark m = marker(line);
+    if ((m.kind == 'H' || m.kind == 'h') && !literal(pos))
+      rows.push_back(static_cast<uint32_t>(pos));
+    if (end == text_.size())
+      break;
+    pos = nextCharacter(end);
+  }
+  return rows;
+}
+std::string_view Editor::headingTitle(size_t pos, unsigned& level) const {
+  auto line = std::string_view(text_).substr(pos, lineEnd(pos) - pos);
+  size_t prefix = marker(line).length;
+  level = static_cast<unsigned>(prefix - 1);
+  return line.substr(prefix);
+}
 void Editor::open(std::string text) {
+  undo_.clear();
+  redo_.clear();
+  undoBytes_ = 0;
+  fences_.clear();
+  fenceScan_ = 0;
   bom_ = text.compare(0, 3, "\xef\xbb\xbf") == 0;
   if (bom_)
     text.erase(0, 3);
@@ -28,6 +134,13 @@ std::string Editor::fileContent() const {
   return bom_ ? "\xef\xbb\xbf" + text_ : text_;
 }
 void Editor::editingAt(size_t pos) {
+  if (markdown) {
+    size_t start = lineStart(pos);
+    fenceScan_ = std::min(fenceScan_, start);
+    auto first = std::lower_bound(fences_.begin(), fences_.end(), start,
+                                  [](const auto& f, size_t n) { return f.first < n; });
+    fences_.erase(first, fences_.end());
+  }
   // A change at the first visible character may reflow the preceding soft line.
   if (pos <= topStart_)
     topStart_ = std::string::npos;
@@ -37,12 +150,47 @@ bool Editor::insert(std::string_view text) {
   if (text.empty() || !utf8::valid(text) ||
       text.size() > 1024 * 1024 - text_.size() - (bom_ ? 3 : 0))
     return false;
-  editingAt(cursor_);
-  text_.insert(cursor_, text);
-  cursor_ += text.size();
+  return replace(cursor_, 0, text, cursor_ + text.size());
+}
+bool Editor::replace(size_t pos, size_t count, std::string_view value, size_t after) {
+  if (text_.size() - count + value.size() + (bom_ ? 3 : 0) > 1024 * 1024)
+    return false;
+  Edit entry{pos, cursor_, after, text_.substr(pos, count), std::string(value)};
+  redo_.clear();
+  size_t bytes = count + value.size();
+  while (!undo_.empty() && (undo_.size() >= 128 || undoBytes_ + bytes > 65536)) {
+    undoBytes_ -= undo_.front().added.size() + undo_.front().removed.size();
+    undo_.erase(undo_.begin());
+  }
+  editingAt(pos);
+  text_.replace(pos, count, entry.added);
+  cursor_ = after;
+  if (bytes <= 65536) {
+    undo_.push_back(std::move(entry));
+    undoBytes_ += bytes;
+  }
   modified = true;
   trailingEdge_ = false;
   return true;
+}
+void Editor::history(bool redo) {
+  auto& from = redo ? redo_ : undo_;
+  if (from.empty())
+    return;
+  Edit entry = std::move(from.back());
+  from.pop_back();
+  editingAt(entry.pos);
+  const size_t bytes = entry.added.size() + entry.removed.size();
+  if (redo) {
+    text_.replace(entry.pos, entry.removed.size(), entry.added);
+    undoBytes_ += bytes;
+  } else {
+    text_.replace(entry.pos, entry.added.size(), entry.removed);
+    undoBytes_ -= bytes;
+  }
+  jump(redo ? entry.after : entry.before);
+  (redo ? undo_ : redo_).push_back(std::move(entry));
+  modified = true;
 }
 Editor::Line Editor::scan(size_t index, size_t start) const {
   int width = 0;
@@ -75,6 +223,30 @@ Editor::Line Editor::current() const {
 }
 bool Editor::key(int key) {
   layoutDirty_ = true;
+  if (key == PM_REDO || key == PM_UNDO) {
+    history(key == PM_REDO);
+    return true;
+  }
+  if (markdown && (key == PM_ENTER || key == PM_CHECK)) {
+    size_t start = lineStart(cursor_), end = lineEnd(start);
+    std::string_view line(text_.data() + start, end - start);
+    Mark m = literal(start) ? Mark{} : marker(line);
+    if (key == PM_CHECK) {
+      if (m.kind == 'x' || m.kind == 't')
+        return replace(start + 3, 1, m.kind == 'x' ? " " : "x", cursor_);
+      return false;
+    }
+    if (m.length && m.kind != 'h' && cursor_ >= start + m.length) {
+      if (line.size() == m.length)
+        return replace(start, m.length, "", start);
+      std::string prefix(line.substr(0, m.length));
+      if (m.kind == 'x')
+        prefix = "- [ ] ";
+      if (m.kind == 'n')
+        prefix = std::to_string(std::strtol(prefix.c_str(), nullptr, 10) + 1) + ". ";
+      return insert((crlf_ ? "\r\n" : "\n") + prefix);
+    }
+  }
   if (key == PM_LEFT) {
     trailingEdge_ = false;
     if (cursor_)
@@ -96,7 +268,8 @@ bool Editor::key(int key) {
     else if (key == PM_END)
       cursor_ = here.end;
     else {
-      int step = key == PM_PAGE_UP || key == PM_PAGE_DOWN ? (Bottom - Top) / (40 * scale) : 1;
+      int step =
+          key == PM_PAGE_UP || key == PM_PAGE_DOWN ? (Bottom - Top) / (LinePitch * scale) : 1;
       int target =
           std::max(0, int(here.index) + (key == PM_DOWN || key == PM_PAGE_DOWN ? step : -step));
       const auto line = row(target);
@@ -119,12 +292,9 @@ bool Editor::key(int key) {
   }
   if (key == PM_BACKSPACE && cursor_) {
     size_t start = previousCharacter(cursor_);
-    editingAt(start);
-    text_.erase(start, cursor_ - start);
-    cursor_ = start;
+    return replace(start, cursor_ - start, "", start);
   } else if (key == PM_DELETE && cursor_ < text_.size()) {
-    editingAt(cursor_);
-    text_.erase(cursor_, nextCharacter(cursor_) - cursor_);
+    return replace(cursor_, nextCharacter(cursor_) - cursor_, "", cursor_);
   } else if ((key >= 32 && key <= 126) || key == PM_ENTER || key == PM_TAB) {
     if (key == PM_ENTER)
       return insert(crlf_ ? "\r\n" : "\n");
@@ -139,7 +309,7 @@ bool Editor::key(int key) {
 void Editor::paint(Canvas& canvas, ScreenRows* damage) {
   if (damage && !layoutDirty_ && paintedScale_ == scale)
     return;
-  const int pitch = 40 * scale;
+  const int pitch = LinePitch * scale;
   const size_t count = (Bottom - Top) / pitch;
   const size_t selected = current().index;
   size_t top = top_;
@@ -151,12 +321,14 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage) {
   top_ = line.index;
   topStart_ = line.start;
   if (damage && paintedScale_ != scale) {
-    canvas.rect(0, Top - 2, Width, Bottom - (Top - 2), false);
-    std::fill(damage->begin() + Top - 2, damage->begin() + Bottom, true);
+    canvas.rect(0, Top - 3, Width, Bottom - (Top - 3), false);
+    std::fill(damage->begin() + Top - 3, damage->begin() + Bottom, true);
     visible_.clear();
   }
   visible_.resize(count);
   bool hasLine = true;
+  size_t activeStart = markdown ? lineStart(cursor_) : 0,
+         activeEnd = markdown ? lineEnd(cursor_) : text_.size();
   for (size_t i = 0; i < count; ++i) {
     std::string_view text;
     size_t caret = std::string::npos;
@@ -165,15 +337,41 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage) {
       if (line.index == selected)
         caret = cursor_ - line.start;
     }
+    Mark style;
+    if (markdown && hasLine && (line.start < activeStart || line.start > activeEnd) &&
+        (!line.start || text_[line.start - 1] == '\n' || text_[line.start - 1] == '\r') &&
+        !literal(line.start)) {
+      style = marker(text);
+      if (style.kind != 'n')
+        text.remove_prefix(style.length);
+    }
     auto& previous = visible_[i];
-    if (!damage || text != previous.text || caret != previous.caret) {
+    if (!damage || text != previous.text || caret != previous.caret ||
+        style.kind != previous.style) {
       int baseline = Top + 22 * scale + int(i) * pitch;
       int y = baseline - 23 * scale;
       if (damage) {
         canvas.rect(0, y, Width, pitch, false);
         std::fill_n(damage->begin() + y, pitch, true);
       }
-      canvas.text(Margin, baseline, text, scale);
+      int x = Margin;
+      if (style.kind == 't' || style.kind == 'x') {
+        int side = 18 * scale;
+        canvas.rect(x, baseline - side, side, side);
+        canvas.rect(x + 2, baseline - side + 2, side - 4, side - 4, false);
+        if (style.kind == 'x')
+          canvas.rect(x + 5, baseline - side + 5, side - 10, side - 10);
+        x += 26 * scale;
+      } else if (style.kind == 'q' || style.kind == 'b') {
+        canvas.rect(x, baseline - 18 * scale, 4 * scale, (style.kind == 'q' ? 23 : 4) * scale);
+        x += 16 * scale;
+      }
+      canvas.text(x, baseline, text, scale);
+      if (style.kind == 'H' || style.kind == 'h')
+        canvas.text(x + scale, baseline, text, scale);
+      if (style.kind == 'H')
+        canvas.rect(x, baseline + 4 * scale, Canvas::measure(text, scale), scale);
+      previous.style = style.kind;
       if (caret != std::string::npos)
         canvas.rect(Margin + Canvas::measure(text.substr(0, caret), scale), y, 2 * scale,
                     28 * scale);

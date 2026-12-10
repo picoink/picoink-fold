@@ -18,15 +18,12 @@ uint64_t now() {
       .count();
 }
 const std::map<std::string, int> keys = {
-    {"enter", PM_ENTER},    {"esc", PM_ESCAPE},
-    {"escape", PM_ESCAPE},  {"backspace", PM_BACKSPACE},
-    {"delete", PM_DELETE},  {"tab", PM_TAB},
-    {"save", PM_SAVE},      {"refresh", PM_REFRESH},
-    {"up", PM_UP},          {"down", PM_DOWN},
-    {"left", PM_LEFT},      {"right", PM_RIGHT},
-    {"home", PM_HOME},      {"end", PM_END},
-    {"pageup", PM_PAGE_UP}, {"pagedown", PM_PAGE_DOWN},
-    {"ime", PM_IME_TOGGLE}, {"space", ' '}};
+    {"enter", PM_ENTER},   {"esc", PM_ESCAPE}, {"escape", PM_ESCAPE},   {"backspace", PM_BACKSPACE},
+    {"delete", PM_DELETE}, {"tab", PM_TAB},    {"save", PM_SAVE},       {"refresh", PM_REFRESH},
+    {"up", PM_UP},         {"down", PM_DOWN},  {"left", PM_LEFT},       {"right", PM_RIGHT},
+    {"home", PM_HOME},     {"end", PM_END},    {"pageup", PM_PAGE_UP},  {"pagedown", PM_PAGE_DOWN},
+    {"find", PM_FIND},     {"size", PM_SIZE},  {"outline", PM_OUTLINE}, {"check", PM_CHECK},
+    {"undo", PM_UNDO},     {"redo", PM_REDO},  {"ime", PM_IME_TOGGLE},  {"space", ' '}};
 std::string field(const Object &o, const char *name) {
   auto it = o.find(name);
   if (it == o.end() || !it->second.is<std::string>())
@@ -41,6 +38,10 @@ Object state(const System &os) {
     candidates.emplace_back(ime.candidates()[i]);
   return {{"locale", Json(std::string(os.chinese() ? "zh-CN" : "en"))},
           {"ime", Json(os.imeEnabled())},
+          {"wifi_status", Json(os.wifiStatus())},
+          {"wifi_ip", Json(os.wifiIp())},
+          {"selected", Json(double(os.selection()))},
+          {"text_scale", Json(double(os.textScale()))},
           {"preedit", Json(ime.spelling())},
           {"candidate_offset", Json(double(ime.first()))},
           {"candidates", Json(candidates)},
@@ -95,7 +96,10 @@ void protocol(System &os, const fs::path &out) {
             o.at("ms").get<double>() < 0 || o.at("ms").get<double>() > 86400000)
           throw std::runtime_error("Invalid ms");
         clock += uint64_t(o.at("ms").get<double>());
+        advanceRadio(uint64_t(o.at("ms").get<double>()));
         serial.poll(clock);
+      } else if (op == "wifi_drop") {
+        simulateDrop();
       } else if (op == "screenshot") {
         fs::path name = field(o, "path");
         if (name.empty() || name.has_parent_path())

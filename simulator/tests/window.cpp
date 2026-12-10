@@ -24,7 +24,7 @@ Uint32 interact(Uint32 interval, void *restart) {
   if (!SDL_WasInit(SDL_INIT_VIDEO))
     return interval;
   if (restart) {
-    type("/note.txt");
+    type("/note.md");
     key(SDLK_RETURN);
     key(SDLK_END);
     key(SDLK_g, KMOD_CTRL);
@@ -80,7 +80,7 @@ int main() {
     std::string expected = "你好重庆西安使系统𬺓Window inpt";
     if (pass)
       expected += "使";
-    ok = ok && volume.read("/note.txt", saved) && saved == expected &&
+    ok = ok && volume.read("/note.md", saved) && saved == expected &&
          fs::file_size(profile / "fold.png") > 24;
   }
   fs::remove_all(profile);

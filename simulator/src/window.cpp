@@ -48,6 +48,18 @@ static int desktopKey(SDL_Keysym key) {
     return PM_PAGE_DOWN;
   case SDLK_TAB:
     return PM_TAB;
+  case SDLK_l:
+    return (key.mod & KMOD_CTRL) ? PM_SIZE : 0;
+  case SDLK_f:
+    return (key.mod & KMOD_CTRL) ? PM_FIND : 0;
+  case SDLK_o:
+    return (key.mod & KMOD_CTRL) ? PM_OUTLINE : 0;
+  case SDLK_t:
+    return (key.mod & KMOD_CTRL) ? PM_CHECK : 0;
+  case SDLK_y:
+    return (key.mod & KMOD_CTRL) ? PM_REDO : 0;
+  case SDLK_z:
+    return (key.mod & KMOD_CTRL) ? PM_UNDO : 0;
   case SDLK_g:
     return (key.mod & KMOD_CTRL) ? PM_IME_TOGGLE : 0;
   case SDLK_s:

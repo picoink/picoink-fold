@@ -5,9 +5,14 @@
 #include "nvs.h"
 #include "platform.h"
 namespace fold {
+#ifdef FOLD_DEVICE_ACCEPTANCE
+static constexpr auto PrefNamespace = "FoldTest";
+#else
+static constexpr auto PrefNamespace = "PocketMageFold";
+#endif
 std::string preference(const char* key) {
   nvs_handle_t h;
-  if (nvs_open("PocketMageFold", NVS_READONLY, &h) != ESP_OK)
+  if (nvs_open(PrefNamespace, NVS_READONLY, &h) != ESP_OK)
     return {};
   size_t size = 0;
   std::string out;
@@ -23,7 +28,7 @@ std::string preference(const char* key) {
 }
 bool setPreference(const char* key, const std::string& value) {
   nvs_handle_t h;
-  if (nvs_open("PocketMageFold", NVS_READWRITE, &h) != ESP_OK)
+  if (nvs_open(PrefNamespace, NVS_READWRITE, &h) != ESP_OK)
     return false;
   bool ok = nvs_set_str(h, key, value.c_str()) == ESP_OK && nvs_commit(h) == ESP_OK;
   nvs_close(h);

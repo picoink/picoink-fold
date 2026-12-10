@@ -38,6 +38,9 @@ Apps::Apps(Store& volume, Module& module, Canvas& canvas)
                         ? int(len)
                         : -1;
            },
+           [](const char* text, unsigned length, int scale) {
+             return text ? Canvas::measure(std::string_view(text, length), scale) : 0;
+           },
            [](void* p, int focused) { static_cast<Apps*>(p)->focus_ = focused != 0; }} {}
 Apps::~Apps() {
   stop();
@@ -82,20 +85,22 @@ static int foldManifest(const std::string& data, ElfAppManifest& manifest) {
   if (data.size() > 1024 || !elfManifestParse(data.data(), data.size(), manifest, true) ||
       !manifest.name[0])
     return false;
+  bool current = false;
   for (size_t pos = 0; pos < data.size();) {
     auto nl = data.find('\n', pos);
     auto line = data.substr(pos, nl - pos);
     if (!line.empty() && line.back() == '\r')
       line.pop_back();
-    if (line == "abi=3")
-      return 3;
-    if (line == "abi=4")
-      return 4;
+    if (line.rfind("abi=", 0) == 0) {
+      if (current || line != "abi=" + std::to_string(PM_FOLD_ABI))
+        return 0;
+      current = true;
+    }
     if (nl == data.npos)
       break;
     pos = nl + 1;
   }
-  return false;
+  return current ? PM_FOLD_ABI : 0;
 }
 bool Apps::install(int slot, const std::string& archive, std::string& msg) {
   std::string tar;
@@ -103,6 +108,11 @@ bool Apps::install(int slot, const std::string& archive, std::string& msg) {
     msg = "Cannot read application package";
     return false;
   }
+  return installBytes(slot, tar, msg);
+}
+bool Apps::installBytes(int slot, std::string_view tar, std::string& msg) {
+  if (slot < 1 || slot > 4)
+    return false;
   std::map<std::string, std::string_view> files;
   msg = "Invalid application archive";
   for (size_t offset = 0; offset + 512 <= tar.size();) {
@@ -128,7 +138,7 @@ bool Apps::install(int slot, const std::string& archive, std::string& msg) {
   ElfAppManifest manifest{};
   if (!files.count("app.properties") || files["app.properties"].size() > 1024 ||
       !foldManifest(std::string(files["app.properties"]), manifest)) {
-    msg = "Incompatible application. Rebuild for Fold ABI 3 or 4.";
+    msg = "Incompatible application. Rebuild with the current Fold SDK.";
     return false;
   }
   if (!files.count(Binary)) {
@@ -170,7 +180,7 @@ bool Apps::launch(int slot, std::string& msg) {
   }
   api_.abi = volume_.read(dir + "/app.properties", data, 1024) ? foldManifest(data, manifest_) : 0;
   if (!api_.abi) {
-    msg = "Incompatible application. Rebuild for Fold ABI 3 or 4.";
+    msg = "Incompatible application. Rebuild with the current Fold SDK.";
     return false;
   }
   image_ = dir + "/" + Binary;

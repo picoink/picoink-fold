@@ -11,6 +11,7 @@ class Apps {
   std::string name(int slot);
   std::string icon(int slot);
   bool install(int slot, const std::string& archive, std::string& message);
+  bool installBytes(int slot, std::string_view tar, std::string& message);
   bool uninstall(int slot);
   bool launch(int slot, std::string& message);
   bool running() const {

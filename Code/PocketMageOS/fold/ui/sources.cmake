@@ -3,7 +3,22 @@ set(fold_sdk "${fold_os}/lib/PocketMage_SDK/fold")
 set(fold_wrench "${CMAKE_CURRENT_LIST_DIR}/../vendor/wrench/src")
 include("${fold_sdk}/tools/embed.cmake")
 fold_embed(fold_rime "${CMAKE_CURRENT_LIST_DIR}/../assets/rime.bin" rime_asset)
-set(fold_sources ${rime_asset} "${CMAKE_CURRENT_LIST_DIR}/pinyin.cpp" "${CMAKE_CURRENT_LIST_DIR}/system.cpp" "${CMAKE_CURRENT_LIST_DIR}/editor.cpp"
+if(NOT CMAKE_SCRIPT_MODE_FILE)
+  if(ESP_PLATFORM)
+    set(example_target device)
+  else()
+    set(example_target desktop)
+  endif()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(example_source "${CMAKE_CURRENT_BINARY_DIR}/fold_examples.cpp")
+  file(GLOB example_inputs "${fold_sdk}/examples/*/*" "${fold_sdk}/include/*.h")
+  add_custom_command(OUTPUT "${example_source}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tools/embed_examples.py"
+       "${fold_sdk}" "${example_target}" "${CMAKE_CXX_COMPILER}" "${example_source}"
+    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../tools/embed_examples.py" "${fold_sdk}/build_app.py"
+      "${fold_sdk}/src/app_entry.cpp" "${fold_sdk}/xtensa-sections.ld" ${example_inputs} VERBATIM)
+endif()
+set(fold_sources ${example_source} ${rime_asset} "${CMAKE_CURRENT_LIST_DIR}/wifi.cpp" "${CMAKE_CURRENT_LIST_DIR}/pinyin.cpp" "${CMAKE_CURRENT_LIST_DIR}/system.cpp" "${CMAKE_CURRENT_LIST_DIR}/editor.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/apps.cpp" "${CMAKE_CURRENT_LIST_DIR}/script.cpp"
     "${fold_os}/src/elf_app_manifest.cpp" "${fold_os}/src/assets.cpp"
     "${fold_wrench}/wrench.cpp")

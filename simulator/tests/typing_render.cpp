@@ -61,7 +61,7 @@ int main() {
     paint();
     key(PM_ENTER);
     text("会议记录 ");
-    if (text("𬺓") != 40 || key('n') != 136)
+    if (text("𬺓") != 64 || key('n') != 136)
       throw std::runtime_error(
           "Single edit or pinyin repaint exceeded its band");
     for (char c : std::string("ihao "))
@@ -96,7 +96,7 @@ int main() {
     key(PM_ENTER);
     key(PM_ENTER);
     key(PM_ESCAPE);
-    text("/note.txt");
+    text("/note.md");
     key(PM_ENTER);
     key(PM_END);
     text("大");

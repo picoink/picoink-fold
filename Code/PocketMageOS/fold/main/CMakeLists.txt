@@ -3,11 +3,18 @@ fold_embed(fold_han24 "${fold_sdk}/assets/han24.bin" han_asset)
 if(NOT CONFIG_FOLD_ORIGINAL_V7)
     set(board_keys "../board/demo_keys.c")
 endif()
-idf_component_register(SRCS ${han_asset} "main.cpp" "device.cpp" "../board/panel.c" "../board/a2_frame.c" ${board_keys}
+option(FOLD_DEVICE_ACCEPTANCE "Run isolated on-board acceptance instead of the normal launcher" OFF)
+if(FOLD_DEVICE_ACCEPTANCE)
+    list(APPEND board_keys "../tests/device_acceptance.cpp")
+endif()
+idf_component_register(SRCS ${han_asset} "main.cpp" "device.cpp" "wifi_device.cpp" "../board/panel.c" "../board/a2_frame.c" ${board_keys}
     ${fold_sources} "${fold_sdk}/src/display.cpp" "${fold_sdk}/src/input.cpp" "${fold_sdk}/src/store.cpp"
     INCLUDE_DIRS "../board" ${fold_includes} "${fold_sdk}/third_party/font"
-    REQUIRES epdiy elf_loader esp_driver_uart esp_adc fatfs nvs_flash esp_timer mbedtls esp_partition)
+    REQUIRES esp_wifi esp_event esp_netif epdiy elf_loader esp_driver_uart esp_adc fatfs nvs_flash esp_timer mbedtls esp_partition)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${fold_defines})
+if(FOLD_DEVICE_ACCEPTANCE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE FOLD_DEVICE_ACCEPTANCE=1)
+endif()
 set_source_files_properties("${fold_wrench}/wrench.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 fold_check_assets(${COMPONENT_LIB} "${PYTHON}")
 

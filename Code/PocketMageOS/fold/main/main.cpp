@@ -21,6 +21,9 @@ extern "C" {
 #include "esp_vfs_fat.h"
 #include "nvs_flash.h"
 using namespace fold;
+#ifdef FOLD_DEVICE_ACCEPTANCE
+void deviceAcceptance(Module& module);
+#endif
 namespace {
 class DeviceModule final : public Module {
   esp_elf_t elf_{};
@@ -124,6 +127,10 @@ extern "C" void app_main() {
 #endif
   Store volume("/storage");
   DeviceModule module;
+#ifdef FOLD_DEVICE_ACCEPTANCE
+  deviceAcceptance(module);
+  return;
+#endif
   System os(volume, module);
   size_t coalescedPrefix = 0;
   SerialInput decoder(

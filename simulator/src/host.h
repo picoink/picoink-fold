@@ -2,6 +2,8 @@
 #include "system.h"
 #include <filesystem>
 namespace fold {
+void advanceRadio(uint64_t ms);
+void simulateDrop();
 void window(System &os, const std::filesystem::path &out);
 void screenshot(const Canvas &frame, const std::filesystem::path &path);
 void openPreferences(const std::string &path);

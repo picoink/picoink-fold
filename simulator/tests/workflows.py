@@ -65,29 +65,34 @@ class Workflow(unittest.TestCase):
         self.key("save")
         self.key("enter")
         self.key("escape")
-        self.assertEqual((self.root / "flash/note.txt").read_text(), "One\nTw!o")
+        self.assertEqual((self.root / "flash/note.md").read_text(), "One\nTw!o")
         self.client.close()
         self.start()
         self.page("Home")
         self.enter("filewiz")
         self.page("FileWiz")
-        # apps/, journal/, note.txt, sys/ sorted by name
+        # apps/, journal/, note.md, sys/ sorted by name
         self.key("down", 2)
         self.key("enter")
         self.page("TXT")
         self.key("end")
         self.cmd("text", text="+")
         self.key("save")
-        self.assertEqual((self.root / "flash/note.txt").read_text(), "One+\nTw!o")
+        self.assertEqual((self.root / "flash/note.md").read_text(), "One\nTw!o+")
 
     def test_apps_and_pin(self):
-        for command, page in [("file","FileWiz"),("usb","USB Transfer"),("chat","COMM"),("settings","Settings"),
+        for command, page in [("file","FileWiz"),("settings","Settings"),
                               ("tasks","Tasks"),("cal","Calendar"),("journal","Journal"),("term","Terminal"),("app","App Loader")]:
             self.enter(command)
             self.page(page)
             self.snap(command+".png")
             self.key("escape")
             self.page("Home")
+        self.enter("usb")
+        self.page("Device info")
+        self.key("escape")
+        self.page("Settings")
+        self.key("escape")
         self.enter("dict")
         self.enter("apple")
         self.page("Lexicon")
@@ -154,7 +159,7 @@ class Workflow(unittest.TestCase):
         self.key("enter")
         self.cmd("text", text="Today")
         self.key("save")
-        self.assertEqual((self.root / f"flash/journal/{today:%Y%m%d}.txt").read_text(), "Today")
+        self.assertEqual((self.root / f"flash/journal/{today:%Y%m%d}.md").read_text(), "Today")
         self.key("escape")
         self.enter("term")
         blank = self.snap("term.png")
@@ -174,10 +179,10 @@ class Workflow(unittest.TestCase):
             scenario(BINARY, self.root, self.root / "results", scenario_file)
         finally:
             self.start()
-        note = self.root / "flash/note.txt"
+        note = self.root / "flash/note.md"
         self.assertEqual(note.read_text(), "Recovered")
-        note.rename(note.with_name("note.txt.fold-old"))
-        self.enter("/note.txt")
+        note.rename(note.with_name("note.md.fold-old"))
+        self.enter("/note.md")
         self.page("TXT")
         self.assertEqual(note.read_text(), "Recovered")
         self.key("escape")
@@ -252,7 +257,7 @@ class Workflow(unittest.TestCase):
         self.key("2")
         self.key("save")
         self.key("enter")
-        self.assertEqual((self.root / "flash/note.txt").read_text(), chosen)
+        self.assertEqual((self.root / "flash/note.md").read_text(), chosen)
         self.key("escape")
         self.enter("settings")
         self.key("end")
@@ -266,8 +271,8 @@ class Workflow(unittest.TestCase):
     def test_bom_invalid_and_wrap(self):
         directory = self.root / "flash"
         note = directory / "原文.txt"
-        # Width is 1336 pixels, i.e. 55 full-width glyphs on the first visual line.
-        line = "汉" * 55
+        # At the default 48 px size, 28 full-width glyphs fit on the first visual line.
+        line = "汉" * 28
         note.write_bytes(("\ufeff" + line + "𬺓文\n中").encode())
         self.enter("/原文.txt")
         self.key("down")
@@ -289,7 +294,7 @@ class Workflow(unittest.TestCase):
         self.enter("txt")
         self.cmd("text", text="替换")
         self.key("save")
-        self.key("backspace", len("/note.txt"))
+        self.key("backspace", len("/note.md"))
         self.enter("损坏.txt")
         self.assertIn("UTF-8", self.cmd("state")["message"])
         self.assertEqual(bad.read_bytes(), b"\xe4\xb8\xad\xff")
@@ -342,6 +347,172 @@ class Workflow(unittest.TestCase):
         self.key("save")
         self.assertEqual(note.read_text(), "你好，𬺓重庆")
 
+    def test_task_form_and_command_focus(self):
+        self.enter("tasks")
+        self.key("n")
+        self.assertEqual(self.cmd("serial", text="nihao")["candidates"][0], "你好")
+        self.key("space")
+        self.assertIn("Due", self.key("tab")["prompt"])
+        self.assertIn("Priority", self.key("down")["prompt"])
+        self.key("backspace")
+        self.key("4")
+        self.assertEqual(self.key("tab")["prompt"], "Task name")
+        self.key("save")
+        data = self.root / "flash/sys/tasks.txt"
+        self.assertRegex(data.read_text(), r"^你好\|\d{8}\|4\|0\n$")
+        self.client.close()
+        self.start()
+        self.enter("tasks")
+        self.key("enter")
+        self.key("save")
+        self.assertEqual(len(data.read_text().splitlines()), 1)
+        self.key("esc")
+        self.enter("term")
+        self.assertFalse(self.cmd("state")["ime"])
+        self.cmd("serial", text="edit /\x07huiyijilu \x07.md\r")
+        self.page("TXT")
+        self.assertTrue(self.cmd("state")["ime"])
+        self.cmd("serial", text="chongqing \x13")
+        self.assertEqual((self.root / "flash/会议记录.md").read_text(), "重庆")
+
+    def test_markdown_editing_and_outline(self):
+        file = self.root / "flash/写作.md"
+        original = "\ufeff# 标题\r\n## 第二章\r\n- [ ] 会议\r\n"
+        literal = "```text\r\n# 原样\r\n```\r\n| 列 |\r\n| :-- |\r\n"
+        file.write_bytes((original + literal).encode())
+        self.enter("/写作.md")
+        self.assertEqual(self.cmd("state")["text_scale"], 2)
+        self.key("size")
+        self.assertEqual(self.cmd("state")["text_scale"], 3)
+        self.key("outline")
+        self.key("end")
+        self.key("enter")
+        self.key("home")
+        self.key("end")
+        self.cmd("text", text=" 笔记")
+        self.key("find")
+        self.enter("会议")
+        self.key("check")
+        self.key("undo")
+        self.key("redo")
+        self.key("end")
+        self.cmd("serial", text="\rnihao \x13")
+        expected = original.replace("第二章","第二章 笔记").replace("- [ ] 会议","- [x] 会议\r\n- [ ] 你好")+literal
+        self.assertEqual(file.read_bytes(), expected.encode())
+        self.key("esc")
+        self.client.close()
+        self.start()
+        self.enter("/写作.md")
+        self.assertEqual(self.cmd("state")["text_scale"], 3)
+        self.cmd("text",text="𬺓")
+        self.key("save")
+        self.assertEqual(file.read_bytes(),expected.replace("你好","你好𬺓").encode())
+
+    def test_old_journal_and_large_notes(self):
+        from datetime import datetime, timezone
+        day = datetime.now(timezone.utc).strftime("%Y%m%d")
+        old = self.root / f"flash/journal/{day}.txt"
+        old.write_bytes("旧日记".encode())
+        self.enter("journal")
+        self.key("enter")
+        self.key("end")
+        self.cmd("text", text="。")
+        self.key("save")
+        self.assertEqual(old.read_text(), "旧日记。")
+        self.assertFalse(old.with_suffix(".md").exists())
+        self.key("esc")
+        large = self.root / "flash/大.md"
+        head = "# 目录\n"
+        line = "一段文字。\n"
+        body = head + line*((1024*1024-32)//len(line.encode())) + "# 尾章"
+        large.write_text(body)
+        self.enter("/大.md")
+        self.key("outline")
+        self.key("end")
+        self.key("enter")
+        self.key("end")
+        self.cmd("text",text="𬺓")
+        self.assertIn("full",self.cmd("text",text="全文"*20)["message"])
+        self.key("save")
+        self.assertEqual(large.read_text(),body+"𬺓")
+
+    def test_wifi_state_machine(self):
+        self.enter("wifi")
+        self.page("Wi-Fi")
+        self.key("down")  # Fold Lab (protected)
+        self.key("enter",2)
+        self.assertEqual(self.cmd("state")["prompt"],"Network password")
+        self.enter("wrong!2468")
+        self.assertEqual(self.cmd("state")["wifi_status"],"Incorrect password")
+        self.key("down")
+        self.key("enter",2)
+        self.enter("Fold-Test-2468")
+        self.assertEqual(self.cmd("state")["wifi_ip"],"192.0.2.12")
+        self.cmd("wifi_drop")
+        self.assertEqual(self.cmd("state")["wifi_status"],"Disconnected")
+        self.key("esc",2)
+        self.enter("txt")
+        self.cmd("serial",text="nihao ")
+        self.cmd("advance",ms=10100)
+        self.assertEqual(self.cmd("state")["wifi_status"],"Connected")
+        self.key("save")
+        self.key("enter")
+        self.assertEqual((self.root/"flash/note.md").read_text(),"你好")
+        self.client.close()
+        self.start()
+        self.assertEqual(self.cmd("state")["wifi_status"],"Connected")
+        self.enter("wifi")
+        self.key("down")
+        self.key("enter")
+        self.key("down")
+        self.key("enter")
+        self.enter("not-correct")
+        self.assertEqual(self.cmd("state")["wifi_status"],"Incorrect password")
+        self.client.close()
+        self.start()
+        self.assertEqual(self.cmd("state")["wifi_status"],"Connected")
+        self.enter("wifi")
+        self.key("down")
+        self.key("enter")
+        self.key("end")
+        self.key("enter") # forget
+        self.assertEqual(self.cmd("state")["wifi_status"],"Offline")
+        self.key("end")
+        self.key("enter",2) # DHCP does not finish
+        self.cmd("advance",ms=21000)
+        self.assertEqual(self.cmd("state")["wifi_status"],"Connection timed out")
+        self.key("end")
+        self.key("enter",2)
+        self.key("enter") # cancel
+        self.assertEqual(self.cmd("state")["wifi_status"],"Offline")
+        self.client.close()
+        self.start()
+        self.assertEqual(self.cmd("state")["wifi_status"],"Offline")
+
+    def test_wifi_empty_scan_and_open_network(self):
+        from unittest.mock import patch
+        self.client.close()
+        with patch.dict("os.environ", {"FOLD_SIM_EMPTY_SCAN": "1"}):
+            self.start()
+        self.enter("wifi")
+        self.assertEqual(self.key("end")["selected"], 0)
+        self.client.close()
+        self.start()
+        self.enter("wifi")
+        self.key("down", 2)  # 访客网络
+        self.key("enter", 2)
+        self.assertEqual(self.cmd("state")["wifi_status"], "Connected")
+        self.assertEqual(self.cmd("state")["prompt"], "")
+
+    def test_visible_page_navigation(self):
+        from datetime import datetime, timezone
+        date=datetime.now(timezone.utc).strftime("%Y%m%d")
+        events=self.root/"flash/sys/events.txt"
+        events.write_text("".join(f"事件 {i}|{date}|09:00|60|NO|\n" for i in range(24)))
+        self.enter("cal")
+        self.assertEqual(self.key("pagedown")["selected"],3)
+        self.assertEqual(self.key("pageup")["selected"],0)
+
     def test_module(self):
         package = self.root / "flash/apps/hello.tar"
         subprocess.run([sys.executable, SDK/"build_app.py", SDK/"examples/hello", "--target", "desktop", "--output", package], check=True)
@@ -359,7 +530,7 @@ class Workflow(unittest.TestCase):
             self.snap("module.png")
             self.key("space")
             self.page("Home")
-        for name, manifest, message in [("old.tar","name=Old\n","Incompatible"),("device.tar","name=Other\nabi=3\n","missing")]:
+        for name, manifest, message in [("old.tar","name=Old\n","Incompatible"),("device.tar","name=Other\nabi=5\n","missing")]:
             properties=self.root/"app.properties"
             properties.write_text(manifest)
             with tarfile.open(package,"w") as tar:
