@@ -31,7 +31,7 @@ Press Enter through the first-time setup. Choose an icon with the arrows and Ent
 
 ## 简体中文与雾凇拼音
 
-首次启动使用简体中文。在「设置」最后一项「语言 / Language」可切换英文。界面语言和输入模式分别保存。在文本、文件名、任务名称、日程备注和支持 ABI 4 的应用中，直接用桌面键盘或 USB 串口输入全拼。主屏底部显示拼音和每页五个候选。
+首次启动使用简体中文。在「设置」最后一项「语言 / Language」可切换英文。界面语言和输入模式分别保存。在文本、文件名、任务名称、日程备注和使用 Fold SDK 声明文本焦点的应用中，直接用桌面键盘或 USB 串口输入全拼。主屏底部显示拼音和每页五个候选。
 
 | 按键 | 操作 |
 | --- | --- |
@@ -39,11 +39,13 @@ Press Enter through the first-time setup. Choose an icon with the arrows and Ent
 | 空格、1–5 | 选择当前页的首项或指定项 |
 | -、= | 上一页、下一页 |
 | 退格、Esc | 修改拼音、取消组合 |
-| Enter | 原样提交当前拼音；组合结束后，在正文换行或确认对话框 |
+| Enter | 原样提交当前拼音。组合结束后，在正文换行或确认对话框 |
 
 输入 `nihao`、`chongqing`、`xi'an`、`zhongyao` 可选出“你好”“重庆”“西安”“重要”。撇号指定音节边界。候选也包括按词频组合的整句。选词记录保存在 FAT 上的 `/sys/ime-frequency.tsv`。PIN、时间和数字字段直接接收按键。USB 终端可直接发送 UTF-8，桌面系统输入法也可直接提交中文。TXT 保留原有 UTF-8 BOM，遇到无效编码时会提示并保留原文件。
 
 词库来自雾凇拼音 `31ab2d1`。基础词库以明确注音和上游词频选词。索引和词条共 2,621,434 字节，收录 8,757 条单字读音、8,183 个不同单字和 85,786 个常用词。24 像素单色字库包含 8,221 个字形，Noto Sans CJK SC 提供主字形，Plangothic P1 补齐 6 个缺字，另含中文标点。固件和桌面构建都会逐条检查候选与界面字形。
+
+首页和终端命令栏默认英文，Ctrl-G 可在命令内拼出中文路径。返回正文会恢复写作输入模式。
 
 在仓库根目录运行以下命令可复现词库。来源哈希与许可见 `fold/assets/rime.json`、`RIME-CREDITS.txt` 和 `RIME-LICENSE.txt`（位于 `Code/PocketMageOS` 下）。字体输入文件、栅格化工具版本和生成方法见 SDK 的 `fold/assets/sources.json` 与 `fold/README.md`。
 
@@ -54,6 +56,31 @@ python3 Code/PocketMageOS/fold/tools/build_lexicon.py /tmp/fold-rime-ice/cn_dict
 python3 Code/PocketMageOS/fold/tools/check_assets.py
 ```
 
+## 六寸屏写作
+
+从首页打开 Markdown，或在终端输入 `edit /会议记录.md`。书写区域左右各留 36 像素，正文左对齐。默认 48 像素中文字号、64 像素行距，可以显示 12 行正文。Ctrl-L 在 24、48、72 像素间循环，设置中的「字号」也能调整。重启保留选择。
+
+当前段显示可编辑的 Markdown 标记。移动到另一段后，标题、列表、待办及引用就地排版，围栏代码与表格保留原文。新文稿及新日记使用 `.md`，已有 TXT 和当日的旧日记在原路径读写。UTF-8 文件上限为 1 MiB。
+
+| 按键 | 编辑操作 |
+| --- | --- |
+| Enter | 换行并续写列表、待办或编号。空列表项再按一次结束列表 |
+| Ctrl-T | 勾选或取消当前待办 |
+| Ctrl-Z / Ctrl-Y | 撤销 / 重做 |
+| Ctrl-O | 打开标题大纲，选择标题后按 Enter 跳转 |
+| Ctrl-F | 输入查找文字，从光标处向后查找并支持绕回 |
+| Ctrl-S / Esc | 保存 / 退出。退出时可选择保存或放弃修改 |
+
+实时排版参考了 YanReader-pico 的源文与光标映射、MarkText 的段内编辑，以及 ghostwriter 的标题导航。[YanReader-pico](https://github.com/autumnc/YanReader-pico/blob/a24ed24e5d624c3d8edbf65d1439d1fa06247d20/main/markdown_render.h) · [MarkText](https://github.com/marktext/marktext) · [ghostwriter](https://ghostwriter.kde.org/)
+
+任务的名称、日期和优先级显示在同一页。Tab 或上下键切换，Ctrl-S 保存。名称支持系统拼音，日期、优先级、PIN 和 Wi-Fi 密码直接输入。旧版 USB 与 Mesh 说明位于「设置 → 设备信息」。
+
+## Wi-Fi
+
+进入「设置 → Wi-Fi」或在首页输入 `wifi`，扫描并选择 2.4 GHz 网络。获取 IP 地址后保存网络配置。掉线后自动重试，重启优先连接最近成功的网络。选择已记住的网络可以重新连接、更改密码或忘记。离开设置后仍可写作。
+
+模拟器提供受保护的 `Fold Lab`、开放的「访客网络」和地址分配超时的测试网络。自动化场景可用 `wifi_drop` 模拟掉线、`advance` 推进超时，启动前设置 `FOLD_SIM_EMPTY_SCAN=1` 可验证空扫描结果。
+
 ## Install an external application
 
 ```sh
@@ -62,9 +89,9 @@ python3 "$sdk/build_app.py" "$sdk/examples/hello" --target desktop \
     --output simulator/storage/flash/apps/hello.tar
 ```
 
-Open App Loader, choose slot A, select **Install package** and choose hello.tar. Launch it from Home with `a` and Enter. Space exits the example. Fold ABI 3 and 4 packages include a manifest and a binary for the current host architecture. Build native desktop packages on the same OS and architecture as the simulator. Build the same source with `--target device` for the board. The ESP32-S3 loader relocates the Xtensa ELF on the board. Legacy dual-display packages require a port to the Fold SDK.
+Open App Loader, select a slot, then **Install package**. Both `hello` and `chinese_note` are bundled. A package in `/apps` can also be selected. Launch the chosen slot from Home with `a`, `b`, `c` or `d` and Enter. Space exits Hello. The Chinese note example uses system composition and saves to `/应用便笺.txt` with Ctrl-S.
 
-The ABI 4 example `fold/examples/chinese_note` uses system text focus and saves UTF-8 to `/应用便笺.txt` with Ctrl-S. Substitute that example directory in either packaging command. The ABI 3 hello example continues to receive individual key events.
+Fold ABI 5 delivers control keys and committed UTF-8 separately. An app calls `set_text_focus` to receive committed text and share the system candidate bar. Build desktop modules on the simulator’s OS and architecture. Build the same source with `--target device` in the ESP-IDF environment for Xtensa. The current SDK checks the manifest and resolves all required symbols when linking the device package.
 
 ## Run scenarios
 
@@ -118,19 +145,25 @@ idf.py -D FOLD_STORAGE_SOURCE=/tmp/fold-seed build
 
 ## 打字刷新
 
-正文保留上次显示的文字行和光标位置，标准字号下单行编辑只重绘 40 行像素。拼音候选栏占底部 136 行。切换页面或关闭遮住正文的对话框会重建画面。USB 串口在面板扫描期间继续接收字节，下一批输入合并显示。停打后保持当前画面，编辑页时钟随下一次操作更新。
+正文保留上次显示的文字行和光标位置，默认字号下单行编辑只重绘 64 行像素。拼音候选栏占底部 136 行。切换页面或关闭遮住正文的对话框会重建画面。USB 串口在面板扫描期间继续接收字节，下一批输入合并显示。停打后保持当前画面，编辑页时钟随下一次操作更新。
 
 原版 V7 和 GPIO46 兼容板都沿用 `ed060kd1_serial` 的 ED060KD1C2 校准。默认温区为 9°C 至低于 12°C，40 MHz 下一帧分两段各扫描 536 行。每批变化使用 23 帧差分驱动加 1 帧保持，原色像素保持中性。启动或 Ctrl-R 执行 10 MHz 清屏和 A2 重绘。GPIO46 兼容板也支持按中键重绘。其他环境温度可在构建时传入该温度对应的 A2/INIT 校准头文件，例如 `idf.py -D FOLD_A2_PROFILE=/absolute/path/kd1_a2.h build`。
 
 驱动核对帧周期、两次 VSYNC 和最终 DMA 描述符。可定位的供数缺行只对本次驱动过的行回白并重绘一次。扫描状态无法确认时，固件保留文稿并等待手动重绘。
 
-## 中文版本本地验收
+## 真机与模拟器验收
 
-macOS 和 Linux 容器均通过 SDL 键盘事件、模拟 UART 字节流、像素转换及 11 项工作流测试。覆盖整句、撇号分音、翻页选词、重启学习、四字节 UTF-8 分片、混排光标编辑、UTF-8 BOM 和无效文件保护，以及 ABI 3 和 ABI 4 示例。字体与词库分别复现后逐字节一致。
+本次各平台结果、固件大小和对照测量见 [六寸屏验收记录](ACCEPTANCE.md)。日常升级已有 Fold 分区的 V7 使用 `idf.py -B build-v7 -p PORT app-flash`。
 
-本地测试遍历了 65,536 种新旧像素字节组合，并覆盖帧尾迟到、缺行恢复失败和手动重绘。增量绘制的画面与逐帧全量绘制逐字节一致。以 `f82a338` 为基线，macOS Release 无窗口模拟器在同一份 36 行中英混排文档上交替输入与退格，180 次操作的中位往返耗时从 0.322 ms 降至 0.024 ms。输入 `nihao` 后取消组合，540 次按键的中位耗时从 0.440 ms 降至 0.037 ms。此项测量包含本机进程通信、输入处理和帧缓冲绘制，面板扫描耗时须在真机测量。
+专用验收固件在板载 FAT 临时目录和独立的 `FoldTest` NVS 中测试输入、显示、文件与两个应用槽。它等待主机实际发送 USB 字节，并在结束时删除本次测试数据。复测命令从 Fold 固件目录运行。
 
-ESP-IDF 5.5.4 的默认配置生成了 4,065,856 字节固件，6 MiB 应用分区剩余 2,225,600 字节。两个示例均构建为 Xtensa ELF。真机刷写和物理串口验收暂缓。
+```sh
+idf.py -B build-v7-accept -D SDKCONFIG="$PWD/build-v7-accept/sdkconfig" \
+    -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v7' -D FOLD_DEVICE_ACCEPTANCE=ON build
+idf.py -B build-v7-accept -p PORT app-flash
+python tests/run_device.py PORT
+idf.py -B build-v7 -p PORT app-flash
+```
 
 ## Development branches
 

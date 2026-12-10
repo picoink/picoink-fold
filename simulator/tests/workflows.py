@@ -382,9 +382,14 @@ class Workflow(unittest.TestCase):
         self.cmd("text", text="## 下一章")
         self.key("enter")
         self.cmd("text", text="正文")
+        self.cmd("serial", text="\r1. nihao \r\r")
+        self.key("ime")
+        self.cmd("serial", text="https://fold.test/ | `md`")
+        self.key("ime")
+        self.cmd("serial", text="chongqing ")
         self.key("save")
         self.key("enter")
-        self.assertEqual((self.root / "flash/note.md").read_text(), "# 会议记录\n## 下一章\n正文")
+        self.assertEqual((self.root / "flash/note.md").read_text(), "# 会议记录\n## 下一章\n正文\n1. 你好\nhttps://fold.test/ | `md`重庆")
 
     def test_markdown_editing_and_outline(self):
         file = self.root / "flash/写作.md"
