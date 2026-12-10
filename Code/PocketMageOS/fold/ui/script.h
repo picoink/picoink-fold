@@ -9,7 +9,7 @@ namespace fold {
 class Script {
  public:
   ~Script();
-  void run(Store& store, const std::string& source, std::string& output);
+  void run(Store& store, const std::string& source, std::string& output, bool chinese);
   void tick();
   void stop();
   bool running() const {

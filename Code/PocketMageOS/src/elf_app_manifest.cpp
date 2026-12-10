@@ -22,8 +22,11 @@ static bool setField(char* dst, size_t dstSize, const char* value, const char* s
   while (*value == ' ' || *value == '\t')
     value++;
   size_t n = strcspn(value, stops);
-  if (n >= dstSize)
+  if (n >= dstSize) {
     n = dstSize - 1;
+    while (n && (static_cast<unsigned char>(value[n]) & 0xc0) == 0x80)
+      --n;
+  }
   memcpy(dst, value, n);
   dst[n] = '\0';
   return true;
@@ -42,8 +45,11 @@ int elfManifestParse(const char* text, size_t len, ElfAppManifest& out, bool dis
     while (pos < len && text[pos] != '\n' && text[pos] != '\r')
       pos++;
     size_t n = pos - start;
-    if (n >= sizeof(line))
+    if (n >= sizeof(line)) {
       n = sizeof(line) - 1;
+      while (n && (static_cast<unsigned char>(text[start+n]) & 0xc0) == 0x80)
+        --n;
+    }
     memcpy(line, text + start, n);
     line[n] = '\0';
     while (pos < len && (text[pos] == '\n' || text[pos] == '\r'))

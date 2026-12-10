@@ -16,7 +16,10 @@ class Apps {
   bool running() const {
     return active_;
   }
-  bool event(int event, int key = 0);
+  bool event(int event, int key = 0, std::string_view text = {});
+  bool textFocused() const {
+    return active_ && focus_;
+  }
   void stop();
 
  private:
@@ -26,6 +29,7 @@ class Apps {
   pm_fold_api api_;
   ElfAppManifest manifest_{};
   std::string image_;
+  bool focus_ = false;
   bool active_ = false;
   std::string bank(int slot);
 };

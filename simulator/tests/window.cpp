@@ -20,14 +20,34 @@ void type(const char *s) {
   SDL_strlcpy(event.text.text, s, sizeof(event.text.text));
   SDL_PushEvent(&event);
 }
-Uint32 interact(Uint32 interval, void *) {
+Uint32 interact(Uint32 interval, void *restart) {
   if (!SDL_WasInit(SDL_INIT_VIDEO))
     return interval;
+  if (restart) {
+    type("/note.txt");
+    key(SDLK_RETURN);
+    key(SDLK_END);
+    key(SDLK_g, KMOD_CTRL);
+    type("shi ");
+    key(SDLK_s, KMOD_CTRL);
+    SDL_Event quit{};
+    quit.type = SDL_QUIT;
+    SDL_PushEvent(&quit);
+    return 0;
+  }
   key(SDLK_RETURN);
   key(SDLK_RETURN);
   key(SDLK_RETURN);
   type("txt");
   key(SDLK_RETURN);
+  type("nihao ");
+  type("chongqing ");
+  type("xi'an ");
+  type("shi=-=2");
+  type("系统𬺓");
+  type("nihao");
+  key(SDLK_ESCAPE);
+  key(SDLK_g, KMOD_CTRL);
   type("Window input");
   key(SDLK_LEFT);
   key(SDLK_BACKSPACE);
@@ -48,15 +68,21 @@ int main() {
   fs::create_directory(profile / "nvs");
   fold::openPreferences((profile / "nvs").string());
   fold::Store volume(profile.string());
-  fold::DesktopModule module;
-  fold::System os(volume, module);
-  if (SDL_InitSubSystem(SDL_INIT_TIMER) != 0 ||
-      !SDL_AddTimer(200, interact, nullptr))
-    return 1;
-  fold::window(os, profile);
-  std::string saved;
-  bool ok = volume.read("/note.txt", saved) && saved == "Window inpt" &&
-            fs::file_size(profile / "fold.png") > 24;
+  bool ok = true;
+  for (int pass = 0; pass < 2; ++pass) {
+    fold::DesktopModule module;
+    fold::System os(volume, module);
+    if (SDL_InitSubSystem(SDL_INIT_TIMER) != 0 ||
+        !SDL_AddTimer(200, interact, pass ? &pass : nullptr))
+      return 1;
+    fold::window(os, profile);
+    std::string saved;
+    std::string expected = "你好重庆西安使系统𬺓Window inpt";
+    if (pass)
+      expected += "使";
+    ok = ok && volume.read("/note.txt", saved) && saved == expected &&
+         fs::file_size(profile / "fold.png") > 24;
+  }
   fs::remove_all(profile);
   return ok ? 0 : 1;
 }

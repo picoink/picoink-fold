@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "fold_utf8.h"
+#include "locale_zh.h"
 #include "wrench.h"
 namespace fold {
 namespace {
@@ -12,7 +14,7 @@ void print(WRContext*, const WRValue* args, int count, WRValue&, void* user) {
     char buffer[512] = {};
     out += args[i].asString(buffer, sizeof buffer);
     if (out.size() > 8192)
-      out.erase(0, out.size() - 8192);
+      out.erase(0, utf8::prev(out, out.size() - 8192 + 1));
   }
   out += '\n';
 }
@@ -55,12 +57,13 @@ void Script::finish() {
   context_ = nullptr;
   lastKey = 0;
 }
-void Script::run(Store& store, const std::string& source, std::string& output) {
+void Script::run(Store& store, const std::string& source, std::string& output, bool chinese) {
   stop();
   unsigned char* bytes = nullptr;
   int length = 0;
   WRstr error;
   if (wr_compile(source.data(), source.size(), &bytes, &length, &error) != WR_ERR_None) {
+    output += localized("Script compilation failed", chinese) + "\n";
     output += error.c_str();
     output += '\n';
     return;
@@ -68,7 +71,7 @@ void Script::run(Store& store, const std::string& source, std::string& output) {
   state_ = wr_newState();
   if (!state_) {
     wr_free(bytes);
-    output += "Not enough memory\n";
+    output += localized("Not enough memory", chinese) + "\n";
     return;
   }
   wr_loadMathLib(state_);

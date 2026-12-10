@@ -54,6 +54,7 @@ class Workflow(unittest.TestCase):
     def test_storage_and_input(self):
         self.enter("txt")
         self.page("TXT")
+        self.key("ime")
         first = self.snap("empty.png")
         self.cmd("serial", text="One\r")
         self.cmd("serial", text="\nTwo.\x7f")
@@ -165,7 +166,7 @@ class Workflow(unittest.TestCase):
     def test_scenario_restart_and_recovery(self):
         self.client.close()
         actions = [{"op": "assert", "path": "page", "equals": "Home"},
-                   {"op": "serial", "text": "txt\r\nRecovered\u0013\r"},
+                   {"op": "serial", "text": "txt\r\n\u0007Recovered\u0013\r"},
                    {"op": "restart"}, {"op": "wait", "path": "page", "equals": "Home"}]
         scenario_file = self.root / "scenario.json"
         scenario_file.write_text(json.dumps(actions))
@@ -188,6 +189,159 @@ class Workflow(unittest.TestCase):
         self.page("Terminal")
         self.assertEqual(large.stat().st_size, 1024 * 1024 + 1)
 
+    def test_chinese_document(self):
+        self.assertEqual(self.cmd("state")["locale"], "zh-CN")
+        self.enter("file")
+        self.key("n")
+        self.assertEqual(
+            self.cmd("serial", text="huiyijilu")["candidates"][0], "会议记录"
+        )
+        self.key("space")
+        # Edit a filename at a codepoint boundary, then type its ASCII extension.
+        self.key("left")
+        self.key("delete")
+        self.cmd("text", text="录.txt")
+        self.key("enter")
+        self.page("TXT")
+        note = self.root / "flash/会议记录.txt"
+        for code, word in [
+            ("nihao", "你好"),
+            ("chongqing", "重庆"),
+            ("xi'an", "西安"),
+            ("zhongyao", "重要"),
+            ("nihaochongqing", "你好重庆"),
+        ]:
+            self.assertEqual(self.cmd("serial", text=code)["candidates"][0], word)
+            self.key("space")
+        self.cmd("serial", text=",")
+        self.key("enter")
+        self.cmd("serial", text="niha")
+        self.key("backspace")
+        self.assertEqual(self.cmd("state")["preedit"], "nih")
+        self.key("escape")
+        self.cmd("serial", text="fold\r")  # raw spelling
+        self.cmd("serial", text="\x07 ABC")
+        for byte in "𬺓".encode():
+            self.cmd("serial_bytes", bytes=[byte])
+            self.cmd("advance", ms=100)
+        self.cmd("text", text="旧。")
+        self.key("left")
+        self.key("backspace")
+        self.key("save")
+        expected = "你好重庆西安重要你好重庆，\nfold ABC𬺓。"
+        self.assertEqual(note.read_bytes(), expected.encode())
+        self.key("escape")
+        self.enter("/会议记录.txt")
+        self.key("down")
+        self.key("end")
+        self.key("left")
+        self.key("left")
+        self.key("delete")
+        self.key("save")
+        self.assertEqual(note.read_text(), expected.replace("𬺓", ""))
+
+    def test_ime_learning_and_language(self):
+        self.enter("txt")
+        first = self.cmd("serial", text="shi")["candidates"]
+        self.assertEqual(len(first), 5)
+        page = self.key("=")
+        self.assertEqual(page["candidate_offset"], 5)
+        chosen = page["candidates"][1]
+        self.assertEqual(self.key("-")["candidates"], first)
+        self.key("=")
+        self.key("2")
+        self.key("save")
+        self.key("enter")
+        self.assertEqual((self.root / "flash/note.txt").read_text(), chosen)
+        self.key("escape")
+        self.enter("settings")
+        self.key("end")
+        self.assertEqual(self.key("enter")["locale"], "en")
+        self.client.close()
+        self.start()
+        self.assertEqual(self.cmd("state")["locale"], "en")
+        self.enter("txt")
+        self.assertEqual(self.cmd("serial", text="shi")["candidates"][0], chosen)
+
+    def test_bom_invalid_and_wrap(self):
+        directory = self.root / "flash"
+        note = directory / "原文.txt"
+        # Width is 1336 pixels, i.e. 55 full-width glyphs on the first visual line.
+        line = "汉" * 55
+        note.write_bytes(("\ufeff" + line + "𬺓文\n中").encode())
+        self.enter("/原文.txt")
+        self.key("down")
+        self.key("right")
+        self.key("backspace")
+        self.cmd("text", text="好")
+        self.key("up")
+        self.key("delete")
+        self.key("save")
+        self.assertEqual(
+            note.read_bytes(), ("\ufeff" + line[:-1] + "好文\n中").encode()
+        )
+        self.key("escape")
+        bad = directory / "损坏.txt"
+        bad.write_bytes(b"\xe4\xb8\xad\xff")
+        state = self.enter("/损坏.txt")
+        self.assertIn("UTF-8", state["message"])
+        self.page("Home")
+        self.enter("txt")
+        self.cmd("text", text="替换")
+        self.key("save")
+        self.key("backspace", len("/note.txt"))
+        self.enter("损坏.txt")
+        self.assertIn("UTF-8", self.cmd("state")["message"])
+        self.assertEqual(bad.read_bytes(), b"\xe4\xb8\xad\xff")
+
+    def test_windows_newlines_and_external_change(self):
+        note = self.root / "flash/换行.txt"
+        note.write_bytes("甲\r\n𬺓".encode())
+        self.enter("/换行.txt")
+        self.key("end")
+        self.key("right")
+        self.key("backspace")
+        self.key("enter")
+        self.key("save")
+        self.assertEqual(note.read_bytes(), "甲\r\n𬺓".encode())
+        note.write_bytes(b"\xff")
+        self.cmd("text", text="乙")
+        self.assertIn("UTF-8", self.key("save")["message"])
+        self.assertEqual(note.read_bytes(), b"\xff")
+
+    def test_chinese_module(self):
+        package = self.root / "flash/apps/note.tar"
+        subprocess.run(
+            [
+                sys.executable,
+                SDK / "build_app.py",
+                SDK / "examples/chinese_note",
+                "--target",
+                "desktop",
+                "--output",
+                package,
+            ],
+            check=True,
+        )
+        self.enter("loader")
+        self.key("enter")
+        self.key("down")
+        self.key("enter", 2)
+        self.key("escape")
+        self.enter("a")
+        self.page("Application")
+        self.cmd("serial", text="nihao ")
+        self.cmd("text", text="，𬺓文")
+        self.key("backspace")
+        self.key("save")
+        note = self.root / "flash/应用便笺.txt"
+        self.assertEqual(note.read_text(), "你好，𬺓")
+        self.key("escape")
+        self.enter("a")
+        self.cmd("serial", text="chongqing ")
+        self.key("save")
+        self.assertEqual(note.read_text(), "你好，𬺓重庆")
+
     def test_module(self):
         package = self.root / "flash/apps/hello.tar"
         subprocess.run([sys.executable, SDK/"build_app.py", SDK/"examples/hello", "--target", "desktop", "--output", package], check=True)
@@ -199,6 +353,8 @@ class Workflow(unittest.TestCase):
         self.key("escape")
         for _ in range(2):
             self.enter("a")
+            self.page("Application")
+            self.key("ime")
             self.page("Application")
             self.snap("module.png")
             self.key("space")

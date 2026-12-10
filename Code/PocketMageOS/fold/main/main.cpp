@@ -1,4 +1,5 @@
 #include "fold_input.h"
+#include "locale_zh.h"
 #include "panel.h"
 #include "system.h"
 extern "C" {
@@ -93,8 +94,9 @@ extern "C" void app_main() {
   fold_panel_init();
   if (nvs_flash_init() != ESP_OK || !mountFiles()) {
     Canvas error;
-    error.text(56, 130, "Storage unavailable", 2);
-    error.text(56, 220, "Check the Fold partition table and existing volume.");
+    bool zh = preference("language") != "en";
+    error.text(56, 130, localized("Storage unavailable", zh), 2);
+    error.text(56, 220, localized("Check the Fold partition table and existing volume.", zh));
     fold_panel_update(error.data(), true);
     ESP_LOGE("fold", "Storage mount failed");
     return;
@@ -103,7 +105,8 @@ extern "C" void app_main() {
   Store volume("/storage");
   DeviceModule module;
   System os(volume, module);
-  SerialInput decoder([&](int k) { os.key(k); });
+  SerialInput decoder([&](int k) { os.key(k); },
+                      [&](std::string_view text) { os.commitText(text); });
   const char* lastPage = nullptr;
   int64_t lastInput = esp_timer_get_time(), retryAt = 0;
   for (;;) {

@@ -1,5 +1,6 @@
 #include "host.h"
 #include <SDL.h>
+#include <algorithm>
 #include <png.h>
 #include <stdexcept>
 
@@ -47,6 +48,8 @@ static int desktopKey(SDL_Keysym key) {
     return PM_PAGE_DOWN;
   case SDLK_TAB:
     return PM_TAB;
+  case SDLK_g:
+    return (key.mod & KMOD_CTRL) ? PM_IME_TOGGLE : 0;
   case SDLK_s:
     return (key.mod & (KMOD_CTRL | KMOD_GUI)) ? PM_SAVE : 0;
   case SDLK_r:
@@ -71,7 +74,7 @@ void window(System &os, const fs::path &out) {
   SDL_RenderSetLogicalSize(renderer, Width, Height);
   SDL_StartTextInput();
   std::vector<uint32_t> pixels(Width * Height);
-  bool running = true, repaint = true;
+  bool running = true, repaint = true, nativeComposition = false;
   while (running) {
     SDL_Event e;
     if (SDL_WaitEventTimeout(&e, 24))
@@ -83,13 +86,21 @@ void window(System &os, const fs::path &out) {
             os.paint();
             fs::create_directories(out);
             screenshot(os.screen(), out / "fold.png");
-          } else
+          } else if (!nativeComposition)
             os.key(desktopKey(e.key.keysym));
+        } else if (e.type == SDL_TEXTEDITING) {
+          nativeComposition = e.edit.text[0] != 0;
         } else if (e.type == SDL_TEXTINPUT &&
                    !(SDL_GetModState() & (KMOD_CTRL | KMOD_GUI))) {
-          for (unsigned char c : std::string(e.text.text))
-            if (c >= 32 && c <= 126)
+          std::string_view text(e.text.text);
+          if (nativeComposition ||
+              std::any_of(text.begin(), text.end(),
+                          [](unsigned char c) { return c >= 128; }))
+            os.commitText(text);
+          else
+            for (char c : text)
               os.key(c);
+          nativeComposition = false;
         } else if (e.type == SDL_WINDOWEVENT)
           repaint = true;
       } while (SDL_PollEvent(&e));

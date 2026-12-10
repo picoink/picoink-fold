@@ -37,7 +37,8 @@ Apps::Apps(Store& volume, Module& module, Canvas& canvas)
              return static_cast<Apps*>(p)->volume_.write(path, {static_cast<const char*>(src), len})
                         ? int(len)
                         : -1;
-           }} {}
+           },
+           [](void* p, int focused) { static_cast<Apps*>(p)->focus_ = focused != 0; }} {}
 Apps::~Apps() {
   stop();
 }
@@ -77,7 +78,7 @@ static bool octal(const char* field, size_t len, size_t& value) {
       return false;
   return true;
 }
-static bool foldManifest(const std::string& data, ElfAppManifest& manifest) {
+static int foldManifest(const std::string& data, ElfAppManifest& manifest) {
   if (data.size() > 1024 || !elfManifestParse(data.data(), data.size(), manifest, true) ||
       !manifest.name[0])
     return false;
@@ -86,8 +87,10 @@ static bool foldManifest(const std::string& data, ElfAppManifest& manifest) {
     auto line = data.substr(pos, nl - pos);
     if (!line.empty() && line.back() == '\r')
       line.pop_back();
-    if (line == "abi=" + std::to_string(PM_FOLD_ABI))
-      return true;
+    if (line == "abi=3")
+      return 3;
+    if (line == "abi=4")
+      return 4;
     if (nl == data.npos)
       break;
     pos = nl + 1;
@@ -125,7 +128,7 @@ bool Apps::install(int slot, const std::string& archive, std::string& msg) {
   ElfAppManifest manifest{};
   if (!files.count("app.properties") || files["app.properties"].size() > 1024 ||
       !foldManifest(std::string(files["app.properties"]), manifest)) {
-    msg = "Incompatible application. Rebuild for Fold ABI 3.";
+    msg = "Incompatible application. Rebuild for Fold ABI 3 or 4.";
     return false;
   }
   if (!files.count(Binary)) {
@@ -165,14 +168,16 @@ bool Apps::launch(int slot, std::string& msg) {
     msg = "Slot is empty";
     return false;
   }
-  if (!volume_.read(dir + "/app.properties", data, 1024) || !foldManifest(data, manifest_)) {
-    msg = "Incompatible application. Rebuild for Fold ABI 3.";
+  api_.abi = volume_.read(dir + "/app.properties", data, 1024) ? foldManifest(data, manifest_) : 0;
+  if (!api_.abi) {
+    msg = "Incompatible application. Rebuild for Fold ABI 3 or 4.";
     return false;
   }
   image_ = dir + "/" + Binary;
   auto physical = volume_.resolve(image_);
   if (physical.empty() || !module_.open(physical, msg))
     return false;
+  focus_ = false;
   active_ = true;
   if (!event(PM_FOLD_OPEN)) {
     msg = "Application exited during startup";
@@ -180,11 +185,12 @@ bool Apps::launch(int slot, std::string& msg) {
   }
   return true;
 }
-bool Apps::event(int e, int key) {
+bool Apps::event(int e, int key, std::string_view text) {
   if (!active_)
     return false;
   pm_fold_call call{
-      &api_, manifest_.name, image_.c_str(), manifest_.version, manifest_.author, e, key, -1};
+      &api_, manifest_.name, image_.c_str(),       manifest_.version, manifest_.author, e, key,
+      -1,    text.data(),    unsigned(text.size())};
   if (module_.call(call) != 0)
     stop();
   return active_;
@@ -193,9 +199,16 @@ void Apps::stop() {
   if (!active_)
     return;
   active_ = false;
-  pm_fold_call call{
-      &api_, manifest_.name, image_.c_str(), manifest_.version, manifest_.author, PM_FOLD_CLOSE, 0,
-      -1};
+  pm_fold_call call{&api_,
+                    manifest_.name,
+                    image_.c_str(),
+                    manifest_.version,
+                    manifest_.author,
+                    PM_FOLD_CLOSE,
+                    0,
+                    -1,
+                    nullptr,
+                    0};
   module_.call(call);
   module_.close();
 }

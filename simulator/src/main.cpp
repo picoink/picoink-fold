@@ -26,7 +26,7 @@ const std::map<std::string, int> keys = {
     {"left", PM_LEFT},      {"right", PM_RIGHT},
     {"home", PM_HOME},      {"end", PM_END},
     {"pageup", PM_PAGE_UP}, {"pagedown", PM_PAGE_DOWN},
-    {"space", ' '}};
+    {"ime", PM_IME_TOGGLE}, {"space", ' '}};
 std::string field(const Object &o, const char *name) {
   auto it = o.find(name);
   if (it == o.end() || !it->second.is<std::string>())
@@ -34,7 +34,17 @@ std::string field(const Object &o, const char *name) {
   return it->second.get<std::string>();
 }
 Object state(const System &os) {
-  return {{"page", Json(std::string(os.pageName()))},
+  picojson::array candidates;
+  const auto &ime = os.ime();
+  for (size_t i = ime.first();
+       i < std::min(ime.first() + 5, ime.candidates().size()); ++i)
+    candidates.emplace_back(ime.candidates()[i]);
+  return {{"locale", Json(std::string(os.chinese() ? "zh-CN" : "en"))},
+          {"ime", Json(os.imeEnabled())},
+          {"preedit", Json(ime.spelling())},
+          {"candidate_offset", Json(double(ime.first()))},
+          {"candidates", Json(candidates)},
+          {"page", Json(std::string(os.pageName()))},
           {"prompt", Json(os.dialog())},
           {"message", Json(os.status())},
           {"width", Json(double(Width))},
@@ -42,7 +52,8 @@ Object state(const System &os) {
 }
 void protocol(System &os, const fs::path &out) {
   uint64_t clock = now();
-  SerialInput serial([&](int key) { os.key(key); });
+  SerialInput serial([&](int key) { os.key(key); },
+                     [&](std::string_view text) { os.commitText(text); });
   for (std::string line; std::getline(std::cin, line);) {
     Object reply;
     bool quit = false;
@@ -65,15 +76,19 @@ void protocol(System &os, const fs::path &out) {
           throw std::runtime_error("Unknown key: " + key);
       } else if (op == "text" || op == "serial") {
         auto text = field(o, "text");
-        for (unsigned char c : text) {
-          if (op == "serial")
+        if (op == "text")
+          os.commitText(text);
+        else
+          for (unsigned char c : text)
             serial.byte(c, clock);
-          else if (c >= 32 && c <= 126)
-            os.key(c);
-          else if (c == '\n')
-            os.key(PM_ENTER);
-          else
-            throw std::runtime_error("Fold text input accepts ASCII");
+      } else if (op == "serial_bytes") {
+        const auto &bytes = o.at("bytes").get<picojson::array>();
+        for (const auto &item : bytes) {
+          if (!item.is<double>() || item.get<double>() < 0 ||
+              item.get<double>() > 255 ||
+              item.get<double>() != int(item.get<double>()))
+            throw std::runtime_error("Invalid serial byte");
+          serial.byte(static_cast<unsigned char>(item.get<double>()), clock);
         }
       } else if (op == "advance") {
         if (!o.count("ms") || !o.at("ms").is<double>() ||

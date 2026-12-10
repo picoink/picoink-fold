@@ -4,6 +4,7 @@
 
 #include "apps.h"
 #include "editor.h"
+#include "pinyin.h"
 #include "script.h"
 namespace fold {
 enum class Page {
@@ -27,6 +28,16 @@ class System {
  public:
   System(Store& volume, Module& module);
   void key(int key);
+  void commitText(std::string_view text);
+  bool chinese() const {
+    return chinese_;
+  }
+  bool imeEnabled() const {
+    return imeEnabled_;
+  }
+  const Pinyin& ime() const {
+    return pinyin_;
+  }
   void paint();
   void tick();
   const Canvas& screen() const {
@@ -46,6 +57,11 @@ class System {
   Store& volume_;
   Canvas canvas_;
   Apps apps_;
+  Pinyin pinyin_;
+  bool chinese_ = true, imeEnabled_ = true, composePrompt_ = false;
+  bool acceptsPinyin() const;
+  std::string label(std::string_view text) const;
+  void paintIme();
   Page page_;
   Editor editor_;
   Script script_;
@@ -58,9 +74,13 @@ class System {
   int selected_ = 0, slot_ = 1, setupStep_ = 0;
   enum class LoaderView { Slots, Actions, Packages } loaderView_ = LoaderView::Slots;
   void go(Page page);
-  void ask(std::string label, std::string value, Submit submit, bool secret = false);
+  void ask(std::string label, std::string value, Submit submit, bool secret = false,
+           bool compose = false);
   void openFile(const std::string& path, bool create = false);
   void saveFile(bool exitAfter);
+  void writeDocument(std::string path, bool exitAfter);
+  enum class Encoding { New, Invalid, Plain, Bom };
+  Encoding documentEncoding(const std::string& path);
   void files();
   void records();
   void editRecord(bool existing);

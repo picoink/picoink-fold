@@ -1,0 +1,16 @@
+{
+  "upstream": "https://github.com/iDvel/rime-ice",
+  "commit": "31ab2d1b4d0b12e94ec7346d9994998c4b02ff25",
+  "source_sha256": {
+    "8105": "1f9a42b91dea6982baee2551981780271aeffd78876662b9c9f324e56b37b120",
+    "base": "6b5dc3b0663526166bb11a558876b857bc5e29a3e461dd6c31907715e9428edc"
+  },
+  "source_directory": "https://github.com/iDvel/rime-ice/tree/31ab2d1b4d0b12e94ec7346d9994998c4b02ff25/cn_dicts",
+  "license": "GPL-3.0 (see RIME-LICENSE.txt and RIME-CREDITS.txt)",
+  "single_readings": 8757,
+  "distinct_characters": 8183,
+  "supplementary_characters": 205,
+  "words": 85786,
+  "bytes": 2621434,
+  "sha256": "927191a05207623e0a5a23e924a633f56d1cccafb7ef486cfb76746b7bd76ef2"
+}

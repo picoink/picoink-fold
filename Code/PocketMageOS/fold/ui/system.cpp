@@ -13,6 +13,8 @@
 
 #include "assets.h"
 #include "calendar_recurrence.h"
+#include "fold_utf8.h"
+#include "locale_zh.h"
 #include "pm_fold.h"
 
 namespace fold {
@@ -41,7 +43,7 @@ std::string lower(std::string s) {
   return s;
 }
 std::string formatDate(time_t t, const char* format) {
-  struct tm tm{};
+  struct tm tm {};
   gmtime_r(&t, &tm);
   char result[48]{};
   strftime(result, sizeof result, format, &tm);
@@ -57,7 +59,7 @@ bool missing(const Store& volume, const std::string& path) {
   return !physical.empty() && stat(physical.c_str(), &info) < 0 && errno == ENOENT;
 }
 bool validDate(const std::string& date, time_t& out) {
-  struct tm tm{};
+  struct tm tm {};
   int year, month, day;
   if (date.size() != 10 || sscanf(date.c_str(), "%d-%d-%d", &year, &month, &day) != 3 ||
       year < 1970 || year > 2099)
@@ -92,8 +94,15 @@ std::string shorten(std::string line, int width) {
     return line;
   int n = 0;
   size_t end = 0;
-  while (end < line.size() && (n += Canvas::advance(line[end])) <= width - Canvas::measure("..."))
-    ++end;
+  while (end < line.size()) {
+    auto next = end;
+    uint32_t cp;
+    utf8::take(line, next, cp);
+    n += Canvas::advance(cp);
+    if (n > width - Canvas::measure("..."))
+      break;
+    end = next;
+  }
   return line.substr(0, end) + "...";
 }
 bool suffix(const std::string& s, const std::string& end) {
@@ -101,7 +110,10 @@ bool suffix(const std::string& s, const std::string& end) {
 }
 }
 
-System::System(Store& volume, Module& module) : volume_(volume), apps_(volume, module, canvas_) {
+System::System(Store& volume, Module& module)
+    : volume_(volume), apps_(volume, module, canvas_), pinyin_(volume) {
+  chinese_ = preference("language") != "en";
+  imeEnabled_ = preference("inputMode") != "en";
   for (auto dir : {"/apps", "/sys", "/journal"})
     volume_.mkdir(dir);
   clockOffset_ = strtoll(preference("clockOffset").c_str(), nullptr, 10);
@@ -114,7 +126,9 @@ System::System(Store& volume, Module& module) : volume_(volume), apps_(volume, m
 const char* System::pageName() const {
   return Titles[int(page_)];
 }
-void System::ask(std::string label, std::string value, Submit submit, bool secret) {
+void System::ask(std::string label, std::string value, Submit submit, bool secret, bool compose) {
+  pinyin_.reset();
+  composePrompt_ = compose;
   prompt_ = std::move(label);
   input_ = std::move(value);
   caret_ = input_.size();
@@ -127,6 +141,7 @@ void System::info(const std::string& text) {
   dirty = true;
 }
 void System::go(Page page) {
+  pinyin_.reset();
   script_.stop();
   apps_.stop();
   readingDefinition_ = false;
@@ -213,7 +228,8 @@ void System::settings() {
             preference("pin").empty() ? "Set PIN" : "Change PIN",
             "Lock now",
             "Remove PIN",
-            "First-time setup"};
+            "First-time setup",
+            chinese_ ? "语言 / Language     简体中文" : "Language / 语言     English"};
 }
 void System::dateTime() {
   ask("Date and time (YYYY-MM-DD HH:MM)", formatDate(clockNow(), "%Y-%m-%d %H:%M"),
@@ -244,46 +260,64 @@ void System::openFile(const std::string& path, bool create) {
     info("Could not open " + path);
     return;
   }
+  if (!utf8::valid(text)) {
+    info("Invalid UTF-8. File preserved.");
+    return;
+  }
   go(Page::Text);
   path_ = path;
   editor_.open(std::move(text));
 }
-void System::saveFile(bool exitAfter) {
-  if (path_.empty()) {
-    ask("Save document as", "/note.txt", [this, exitAfter](const std::string& p) {
-      if (p.empty())
-        return;
-      auto requested = p.front() == '/' ? p : "/" + p;
-      auto write = [this, requested, exitAfter] {
-        if (!volume_.write(requested, editor_.content())) {
-          info("Could not save document");
-          return;
-        }
-        path_ = requested;
-        editor_.modified = false;
-        if (exitAfter)
-          go(Page::Home);
-        info("Saved " + requested);
-      };
-      if (!missing(volume_, requested)) {
-        ask("Replace existing file? Type YES", "", [write](const auto& answer) {
-          if (answer == "YES")
-            write();
-        });
-      } else
-        write();
-    });
+System::Encoding System::documentEncoding(const std::string& path) {
+  std::string existing;
+  if (volume_.read(path, existing) && utf8::valid(existing))
+    return existing.compare(0, 3, "\xef\xbb\xbf") == 0 ? Encoding::Bom : Encoding::Plain;
+  if (missing(volume_, path))
+    return Encoding::New;
+  info("Cannot replace unreadable or invalid UTF-8 file");
+  return Encoding::Invalid;
+}
+void System::writeDocument(std::string path, bool exitAfter) {
+  auto encoding = documentEncoding(path);
+  if (encoding == Encoding::Invalid)
     return;
-  }
-  if (!volume_.write(path_, editor_.content())) {
-    info("Could not save " + path_);
+  auto content = editor_.fileContent();
+  if (encoding == Encoding::Bom && content.compare(0, 3, "\xef\xbb\xbf") != 0)
+    content.insert(0, "\xef\xbb\xbf");
+  if (content.size() > 1024 * 1024 || !volume_.write(path, content)) {
+    info("Could not save " + path);
     return;
   }
   editor_.modified = false;
-  auto saved = path_;
+  path_ = path;
   if (exitAfter)
     go(Page::Home);
-  info("Saved " + saved);
+  info("Saved " + path);
+}
+void System::saveFile(bool exitAfter) {
+  if (!path_.empty()) {
+    writeDocument(path_, exitAfter);
+    return;
+  }
+  ask(
+      "Save document as", "/note.txt",
+      [this, exitAfter](const std::string& p) {
+        if (p.empty())
+          return;
+        auto path = p.front() == '/' ? p : "/" + p;
+        auto encoding = documentEncoding(path);
+        if (encoding == Encoding::Invalid)
+          return;
+        if (encoding == Encoding::New) {
+          writeDocument(path, exitAfter);
+          return;
+        }
+        ask("Replace existing file? Type YES", "", [this, path, exitAfter](const auto& answer) {
+          if (answer == "YES")
+            writeDocument(path, exitAfter);
+        });
+      },
+      false, true);
 }
 void System::files() {
   items_.clear();
@@ -298,29 +332,32 @@ void System::changeFile() {
   if (entries_.empty())
     return;
   auto from = child(directory_, entries_[selected_].name);
-  ask("Rename to", entries_[selected_].name, [this, from](const std::string& s) {
-    if (s.empty() || s.find('/') != s.npos) {
-      info("Enter a file name");
-      return;
-    }
-    auto dest = volume_.resolve(child(directory_, s)), src = volume_.resolve(from);
-    struct stat st;
-    if (dest.empty() || src.empty() || stat(dest.c_str(), &st) == 0 ||
-        rename(src.c_str(), dest.c_str()))
-      info("Rename failed");
-    files();
-  });
+  ask(
+      "Rename to", entries_[selected_].name,
+      [this, from](const std::string& s) {
+        if (s.empty() || s.find('/') != s.npos) {
+          info("Enter a file name");
+          return;
+        }
+        auto dest = volume_.resolve(child(directory_, s)), src = volume_.resolve(from);
+        struct stat st;
+        if (dest.empty() || src.empty() || stat(dest.c_str(), &st) == 0 ||
+            rename(src.c_str(), dest.c_str()))
+          info("Rename failed");
+        files();
+      },
+      false, true);
 }
 void System::journal() {
   directory_ = "/journal";
   files();
-  items_.insert(items_.begin(), "Today's entry");
+  items_.insert(items_.begin(), label("Today's entry"));
 }
 void System::records() {
   bool task = page_ == Page::Tasks;
   std::string data;
   time_t selectedDate = 0;
-  struct tm selected{};
+  struct tm selected {};
   if (!task && validDate(clockDate_, selectedDate))
     gmtime_r(&selectedDate, &selected);
   volume_.read(task ? "/sys/tasks.txt" : "/sys/events.txt", data);
@@ -367,7 +404,8 @@ void System::recordField(size_t index) {
                                             "Repeat (NO, DAILY, WEEKLY, MONTHLY or YEARLY rule)",
                                             "Event notes"};
   if (index < (task ? 3u : 6u)) {
-    ask(task ? taskLabels[index] : eventLabels[index], recordFields_[index],
+    ask(
+        task ? taskLabels[index] : eventLabels[index], recordFields_[index],
         [this, index, task](const auto& value) {
           time_t date;
           int hour = 0, minute = 0;
@@ -391,7 +429,8 @@ void System::recordField(size_t index) {
             return;
           }
           recordField(index + 1);
-        });
+        },
+        false, index == 0 || (!task && index == 5));
     return;
   }
   recordFields_[1] = compactDate(recordFields_[1]);
@@ -471,7 +510,7 @@ void System::loader() {
     for (int i = 1; i <= 4; ++i) {
       auto name = apps_.name(i);
       items_.push_back(std::string(1, char('A' + i - 1)) + "    " +
-                       (name.empty() ? "Empty slot" : name));
+                       (name.empty() ? label("Empty slot") : name));
     }
   } else if (loaderView_ == LoaderView::Actions)
     items_ = {"Launch", "Install package", "Remove installed app"};
@@ -531,7 +570,7 @@ void System::homeCommand(std::string command) {
       {"app", Page::Loader},    {"loader", Page::Loader}, {"home", Page::Home},
       {"setup", Page::Setup}};
   for (auto p : HomeApps)
-    if (cmd == lower(Titles[int(p)])) {
+    if (cmd == lower(Titles[int(p)]) || command == localized(Titles[int(p)], true)) {
       go(p);
       return;
     }
@@ -658,6 +697,13 @@ void System::activate() {
               },
               true);
           break;
+        case 6:
+          if (setPreference("language", chinese_ ? "en" : "zh-CN"))
+            chinese_ = !chinese_;
+          else
+            info("Could not save language");
+          settings();
+          break;
         case 5:
           go(Page::Setup);
           break;
@@ -723,6 +769,44 @@ void System::menuKey(int k) {
   if (k == PM_END)
     selected_ = count - 1;
 }
+bool System::acceptsPinyin() const {
+  if (submit_)
+    return composePrompt_;
+  return page_ == Page::Text || (page_ == Page::External && apps_.textFocused());
+}
+void System::commitText(std::string_view text) {
+  if (text.empty() || !utf8::valid(text))
+    return;
+  dirty = true;
+  pinyin_.reset();
+  if (submit_) {
+    if (secret_ && text.find_first_not_of("0123456789") != text.npos)
+      return;
+    if (text.find_first_of("\r\n") != text.npos ||
+        input_.size() + text.size() > (secret_ ? 8u : 512u))
+      return;
+    input_.insert(caret_, text);
+    caret_ += text.size();
+  } else if (page_ == Page::External) {
+    if (apps_.textFocused()) {
+      if (!apps_.event(PM_FOLD_TEXT, 0, text))
+        go(Page::Home);
+    } else {
+      for (unsigned char c : text) {
+        if (c >= 32 && c <= 126 && !apps_.event(PM_FOLD_KEY, c)) {
+          go(Page::Home);
+          break;
+        }
+      }
+    }
+  } else if (page_ == Page::Text) {
+    if (!editor_.insert(text))
+      info("Document is full");
+  } else if (page_ == Page::Home || page_ == Page::Terminal) {
+    if (command_.size() + text.size() <= 256)
+      command_.append(text);
+  }
+}
 void System::key(int k) {
   if (!k)
     return;
@@ -731,6 +815,38 @@ void System::key(int k) {
     refresh = true;
     return;
   }
+  if (acceptsPinyin()) {
+    if (k == PM_IME_TOGGLE) {
+      pinyin_.reset();
+      imeEnabled_ = !imeEnabled_;
+      setPreference("inputMode", imeEnabled_ ? "zh" : "en");
+      return;
+    }
+    std::string commit;
+    if (imeEnabled_ && pinyin_.key(k, commit)) {
+      if (!commit.empty())
+        commitText(commit);
+      return;
+    }
+    if (!pinyin_.spelling().empty())
+      return;
+    if (k >= 32 && k <= 126) {
+      if (imeEnabled_ && !submit_) {
+        const std::string_view ascii = ",.!?:;";
+        const char* punctuation[] = {"，", "。", "！", "？", "：", "；"};
+        auto n = ascii.find(char(k));
+        if (n != ascii.npos) {
+          commitText(punctuation[n]);
+          return;
+        }
+      }
+      char c = char(k);
+      commitText(std::string_view(&c, 1));
+      return;
+    }
+  }
+  if (k == PM_IME_TOGGLE)
+    return;
   if (submit_) {
     if (k == PM_ESCAPE) {
       if (!locked_) {
@@ -753,19 +869,21 @@ void System::key(int k) {
       return;
     }
     if (k == PM_LEFT && caret_)
-      --caret_;
+      caret_ = utf8::prev(input_, caret_);
     else if (k == PM_RIGHT && caret_ < input_.size())
-      ++caret_;
+      caret_ = utf8::next(input_, caret_);
     else if (k == PM_HOME)
       caret_ = 0;
     else if (k == PM_END)
       caret_ = input_.size();
-    else if (k == PM_BACKSPACE && caret_)
-      input_.erase(--caret_, 1);
-    else if (k == PM_DELETE && caret_ < input_.size())
-      input_.erase(caret_, 1);
+    else if (k == PM_BACKSPACE && caret_) {
+      auto start = utf8::prev(input_, caret_);
+      input_.erase(start, caret_ - start);
+      caret_ = start;
+    } else if (k == PM_DELETE && caret_ < input_.size())
+      input_.erase(caret_, utf8::next(input_, caret_) - caret_);
     else if (k >= 32 && k <= 126 && input_.size() < (secret_ ? 8u : 512u))
-      input_.insert(caret_++, 1, char(k));
+      commitText(std::string(1, char(k)));
     return;
   }
   if (page_ == Page::External) {
@@ -828,7 +946,7 @@ void System::key(int k) {
       return;
     }
     if (k == PM_BACKSPACE && !command_.empty()) {
-      command_.pop_back();
+      command_.erase(utf8::prev(command_, command_.size()));
       return;
     }
     if (page_ == Page::Terminal && k == PM_ENTER) {
@@ -840,7 +958,9 @@ void System::key(int k) {
   }
   if (page_ == Page::Files) {
     if (k == 'n') {
-      ask("New file name", "", [this](const auto& s) { openFile(child(directory_, s), true); });
+      ask(
+          "New file name", "", [this](const auto& s) { openFile(child(directory_, s), true); },
+          false, true);
       return;
     }
     if (k == 'r') {
@@ -848,11 +968,14 @@ void System::key(int k) {
       return;
     }
     if (k == 'm') {
-      ask("New folder name", "", [this](const auto& s) {
-        if (!volume_.mkdir(child(directory_, s)))
-          info("Could not create folder");
-        files();
-      });
+      ask(
+          "New folder name", "",
+          [this](const auto& s) {
+            if (!volume_.mkdir(child(directory_, s)))
+              info("Could not create folder");
+            files();
+          },
+          false, true);
       return;
     }
     if (k == PM_DELETE && !entries_.empty()) {
@@ -927,16 +1050,19 @@ void System::key(int k) {
   else
     menuKey(k);
 }
+std::string System::label(std::string_view text) const {
+  return localized(text, chinese_);
+}
 void System::heading(std::string_view title) {
-  canvas_.text(56, 92, title, 2);
+  canvas_.text(56, 92, label(title), 2);
   canvas_.rect(56, 120, Width - 112, 3);
-  auto date = formatDate(clockNow(), "%a  %Y-%m-%d   %H:%M");
+  auto date = label(formatDate(clockNow(), "%a")) + formatDate(clockNow(), "  %Y-%m-%d   %H:%M");
   canvas_.text(Width - 56 - Canvas::measure(date), 86, date);
 }
 void System::footer(std::string_view hint) {
   canvas_.rect(56, Height - 74, Width - 112, 2);
   canvas_.text(56, Height - 30,
-               shorten(message_.empty() ? std::string(hint) : message_, Width - 112));
+               shorten(message_.empty() ? label(hint) : label(message_), Width - 112));
 }
 void System::listPaint(int top) {
   int count = std::max(1, (ListBottom - top) / ListPitch);
@@ -945,23 +1071,32 @@ void System::listPaint(int top) {
     int y = top + (i - start) * ListPitch;
     if (selected_ == i)
       canvas_.rect(52, y - 32, Width - 104, 48);
-    canvas_.text(76, y, shorten(items_[i], Width - 160), 1, i != selected_);
+    canvas_.text(76, y,
+                 shorten((page_ == Page::Settings || page_ == Page::Setup ||
+                          (page_ == Page::Loader && loaderView_ == LoaderView::Actions))
+                             ? label(items_[i])
+                             : items_[i],
+                         Width - 160),
+                 1, i != selected_);
   }
 }
 static void paragraph(Canvas& canvas, int x, int y, int width, const std::string& s) {
-  std::istringstream text(s);
-  std::string word, line;
-  while (text >> word) {
-    if (!line.empty() && Canvas::measure(line + " " + word) > width) {
-      canvas.text(x, y, line);
+  int used = 0;
+  size_t first = 0, pos = 0;
+  while (pos < s.size()) {
+    auto start = pos;
+    uint32_t cp;
+    utf8::take(s, pos, cp);
+    int advance = Canvas::advance(cp);
+    if (used + advance > width) {
+      canvas.text(x, y, std::string_view(s).substr(first, start - first));
       y += 36;
-      line.clear();
+      first = start;
+      used = 0;
     }
-    if (!line.empty())
-      line += " ";
-    line += word;
+    used += advance;
   }
-  canvas.text(x, y, line);
+  canvas.text(x, y, std::string_view(s).substr(first));
 }
 void System::paint() {
   if (!dirty)
@@ -972,7 +1107,10 @@ void System::paint() {
     if (!apps_.event(PM_FOLD_PAINT)) {
       go(Page::Home);
       paint();
-    }
+    } else if (apps_.textFocused())
+      paintIme();
+    else
+      pinyin_.reset();
     return;
   }
   if (auto* frame = script_.frame()) {
@@ -986,9 +1124,9 @@ void System::paint() {
       int pitch = (Width - 112) / 5;
       for (int i = 0; i < 15; ++i) {
         int x = 56 + i % 5 * pitch, y = 166 + (i / 5) * 220;
-        auto name = i < 11 ? std::string(Titles[int(HomeApps[i])]) : apps_.name(i - 10);
+        auto name = i < 11 ? label(Titles[int(HomeApps[i])]) : apps_.name(i - 10);
         if (name.empty())
-          name = std::string("Slot ") + char('A' + i - 11);
+          name = label("Slot") + " " + char('A' + i - 11);
         bool ink = selected_ != i;
         if (!ink)
           canvas_.rect(x, y, pitch - 12, 194);
@@ -1009,16 +1147,17 @@ void System::paint() {
     }
     case Page::Text:
       editor_.paint(canvas_);
-      hint = (path_.empty() ? "Untitled" : path_) + (editor_.modified ? " *" : "") +
-             "     Ctrl-S save   /   Esc close";
+      hint = (path_.empty() ? label("Untitled") : path_) + (editor_.modified ? " *" : "") +
+             "     " + label("Ctrl-S save   /   Esc close");
       break;
     case Page::Setup:
       if (setupStep_ == 0)
         canvas_.text(56, 200, "PocketMage Fold     /     ED060KD1");
       if (setupStep_ == 1)
-        canvas_.text(56, 200, "Clock     " + formatDate(clockNow(), "%Y-%m-%d %H:%M"));
+        canvas_.text(56, 200, label("Clock") + "     " + formatDate(clockNow(), "%Y-%m-%d %H:%M"));
       if (setupStep_ == 2)
-        canvas_.text(56, 200, "Use the arrow keys to move, Enter to choose and Esc to go back.");
+        canvas_.text(56, 200,
+                     label("Use the arrow keys to move, Enter to choose and Esc to go back."));
       listPaint(326);
       break;
     case Page::Files:
@@ -1036,7 +1175,7 @@ void System::paint() {
       canvas_.text(56, 192, clockDate_, 2);
       time_t selected;
       if (validDate(clockDate_, selected)) {
-        struct tm t{};
+        struct tm t {};
         gmtime_r(&selected, &t);
         int day = t.tm_mday;
         t.tm_mday = 1;
@@ -1044,10 +1183,10 @@ void System::paint() {
         auto month = t.tm_mon;
         const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
         for (int i = 0; i < 7; ++i)
-          canvas_.text(70 + i * 185, 260, days[i]);
+          canvas_.text(70 + i * 185, 260, label(days[i]));
         for (int d = 1; d <= 31; ++d) {
           time_t date = first + (d - 1) * 86400;
-          struct tm q{};
+          struct tm q {};
           gmtime_r(&date, &q);
           if (q.tm_mon != month)
             break;
@@ -1064,9 +1203,9 @@ void System::paint() {
     case Page::USB:
     case Page::Comm:
       paragraph(canvas_, 56, 210, Width - 112,
-                page_ == Page::USB ? "USB mass storage is unavailable on this board. The USB "
-                                     "connector provides serial keyboard input."
-                                   : "Mesh radio is unavailable. No peers connected.");
+                label(page_ == Page::USB ? "USB mass storage is unavailable on this board. The USB "
+                                           "connector provides serial keyboard input."
+                                         : "Mesh radio is unavailable. No peers connected."));
       hint = "Esc for Home";
       break;
     case Page::Lock:
@@ -1104,12 +1243,12 @@ void System::paint() {
     int top = 330;
     canvas_.rect(100, top, Width - 200, 425);
     canvas_.rect(104, top + 4, Width - 208, 417, false);
-    paragraph(canvas_, 150, top + 76, Width - 300, prompt_);
+    paragraph(canvas_, 150, top + 76, Width - 300, label(prompt_));
     std::string visible = secret_ ? std::string(input_.size(), '*') : input_;
     size_t from = 0;
     while (from < caret_ &&
            Canvas::measure(std::string_view(visible).substr(from, caret_ - from)) > Width - 340)
-      ++from;
+      from = utf8::next(visible, from);
     auto shown = visible.substr(from);
     canvas_.text(150, top + 300, shorten(shown, Width - 300));
     int x = 150 + Canvas::measure(std::string_view(visible).substr(from, caret_ - from));
@@ -1118,6 +1257,31 @@ void System::paint() {
     hint = locked_ ? "Enter to unlock" : "Enter to confirm   /   Esc to cancel";
   }
   footer(hint);
+  if (acceptsPinyin())
+    paintIme();
+}
+void System::paintIme() {
+  auto& words = pinyin_.candidates();
+  if (pinyin_.spelling().empty()) {
+    auto mode = label(imeEnabled_ ? "Pinyin" : "Latin");
+    auto tag = "Ctrl-G  " + mode;
+    int x = Width - 56 - Canvas::measure(tag);
+    canvas_.rect(x - 10, Height - 70, Width - x, 62, false);
+    canvas_.text(x, Height - 30, tag);
+    return;
+  }
+  canvas_.rect(0, Height - 136, Width, 136, false);
+  canvas_.rect(56, Height - 135, Width - 112, 2);
+  canvas_.text(56, Height - 92, pinyin_.spelling());
+  auto page = std::to_string(pinyin_.first() / 5 + 1) + "/" +
+              std::to_string(std::max(size_t(1), (words.size() + 4) / 5)) + "  -/=";
+  canvas_.text(Width - 56 - Canvas::measure(page), Height - 92, page);
+  int pitch = (Width - 112) / 5;
+  for (size_t i = pinyin_.first(); i < std::min(words.size(), pinyin_.first() + 5); ++i) {
+    auto cell = i - pinyin_.first();
+    canvas_.text(56 + cell * pitch, Height - 36,
+                 shorten(std::to_string(cell + 1) + " " + words[i], pitch - 12));
+  }
 }
 void System::terminal(std::string command) {
   termOutput_ += "> " + command + "\n";
@@ -1126,17 +1290,18 @@ void System::terminal(std::string command) {
   auto arg = space == command.npos ? "" : command.substr(space + 1);
   if (op == "help")
     termOutput_ +=
-        "ls [folder], cat <file>, edit <file>, run <script>, brew <code>, clear, ssh, home\n";
+        label("ls [folder], cat <file>, edit <file>, run <script>, brew <code>, clear, ssh, home") +
+        "\n";
   else if (op == "clear")
     termOutput_.clear();
   else if (op == "home" || op == "exit")
     go(Page::Home);
   else if (op == "ssh")
-    termOutput_ += "SSH unavailable: network transport is offline.\n";
+    termOutput_ += label("SSH unavailable: network transport is offline.") + "\n";
   else if (op == "ls") {
     std::vector<Entry> rows;
     if (!volume_.list(arg.empty() ? "/" : arg, rows))
-      termOutput_ += "Cannot read folder\n";
+      termOutput_ += label("Cannot read folder") + "\n";
     for (const auto& r : rows)
       termOutput_ += r.name + (r.directory ? "/\n" : "\n");
   } else if (op == "edit")
@@ -1144,17 +1309,17 @@ void System::terminal(std::string command) {
   else if (op == "cat" || op == "run" || op == "brew") {
     std::string value;
     if (op == "brew")
-      script_.run(volume_, arg, termOutput_);
+      script_.run(volume_, arg, termOutput_, chinese_);
     else if (!volume_.read(arg, value))
-      termOutput_ += "Cannot read file\n";
+      termOutput_ += label("Cannot read file") + "\n";
     else if (op == "cat")
       termOutput_ += value + "\n";
     else
-      script_.run(volume_, value, termOutput_);
+      script_.run(volume_, value, termOutput_, chinese_);
   } else if (!op.empty())
-    termOutput_ += "Unknown command\n";
+    termOutput_ += label("Unknown command") + "\n";
   if (termOutput_.size() > 8192)
-    termOutput_.erase(0, termOutput_.size() - 8192);
+    termOutput_.erase(0, utf8::prev(termOutput_, termOutput_.size() - 8192 + 1));
 }
 void System::tick() {
   if (script_.running()) {
