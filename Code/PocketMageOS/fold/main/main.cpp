@@ -1,8 +1,10 @@
 #include "fold_input.h"
 #include "locale_zh.h"
 #include "panel.h"
-#include "system.h"
+#include "presenter.h"
 #include "sdkconfig.h"
+#include "system.h"
+#include "uart_batch.h"
 extern "C" {
 #ifndef CONFIG_FOLD_ORIGINAL_V7
 #include "demo_keys.h"
@@ -17,6 +19,7 @@ extern "C" {
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_partition.h"
+#include "esp_pthread.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "nvs_flash.h"
@@ -125,6 +128,12 @@ extern "C" void app_main() {
 #ifndef CONFIG_FOLD_ORIGINAL_V7
   kd1_keys_init();
 #endif
+  auto writer = esp_pthread_get_default_config();
+  writer.thread_name = "ime-save";
+  writer.prio = 1;
+  writer.pin_to_core = 1;
+  writer.stack_size = 6144;
+  ESP_ERROR_CHECK(esp_pthread_set_cfg(&writer));
   Store volume("/storage");
   DeviceModule module;
 #ifdef FOLD_DEVICE_ACCEPTANCE
@@ -132,59 +141,19 @@ extern "C" void app_main() {
   return;
 #endif
   System os(volume, module);
-  size_t coalescedPrefix = 0;
-  SerialInput decoder(
-      [&](int k) {
-        if (k != PM_REFRESH || !coalescedPrefix)
-          os.key(k);
-      },
-      [&](std::string_view text) { os.commitText(text); });
+  Presenter presenter;
+  SerialInput decoder([&](int k) { os.key(k); },
+                      [&](std::string_view text) { os.commitText(text); });
   const char* lastPage = nullptr;
-  bool synchronized = false;
   for (;;) {
-    uint8_t chunk[512];
-    int n = uart_read_bytes(UART_NUM_0, chunk, 1, pdMS_TO_TICKS(15));
-    const int64_t received = esp_timer_get_time();
-    uint64_t now = received / 1000;
-    if (n > 0) {
-      // Consume the current backlog as one editing batch. Bytes arriving
-      // during the panel scan stay in UART0's interrupt-driven ring.
-      size_t backlog = 0;
-      uart_get_buffered_data_len(UART_NUM_0, &backlog);
-      for (;;) {
-        for (int i = 0; i < n; ++i) {
-          decoder.byte(chunk[i], now);
-          if (coalescedPrefix)
-            --coalescedPrefix;
-        }
-        if (!backlog)
-          break;
-        n = uart_read_bytes(UART_NUM_0, chunk, std::min(backlog, sizeof chunk), 0);
-        if (n <= 0)
-          break;
-        backlog -= n;
-      }
-    }
-    decoder.poll(now);
+    auto batch = readUartBatch([&](uint8_t byte, int64_t t) { decoder.byte(byte, t / 1000); });
+    decoder.poll(batch.received / 1000);
     pollBoardKeys(os, true);
     os.tick();
     if (os.pageName() != lastPage) {
       lastPage = os.pageName();
       ESP_LOGI("fold", "Page %s, writing size %d px", lastPage, os.textScale() * 24);
     }
-    const bool full = os.refresh;
-    if (!full && (!synchronized || !os.dirty))
-      continue;
-    os.paint(full);
-    synchronized = fold_panel_update(os.screen().data(), os.changedRows().data(), full, received);
-    os.refresh = false;
-    if (!synchronized) {
-      ESP_LOGW("fold", "Display unverified. Edits retained; press Ctrl-R to redraw.");
-    } else if (full) {
-      // Refresh requests that arrived during this clean are already serviced.
-      // Keep every text byte and any navigation keys buffered alongside them.
-      uart_get_buffered_data_len(UART_NUM_0, &coalescedPrefix);
-      pollBoardKeys(os, false);
-    }
+    presenter.poll(os, batch.received, batch.bytes != 0);
   }
 }

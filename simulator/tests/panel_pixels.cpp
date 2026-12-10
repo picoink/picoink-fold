@@ -45,6 +45,11 @@ FoldScanResult scan(const FoldA2Frame *f, FoldA2Pass pass) {
       unsigned expected = pass == FOLD_A2_REPAIR_WHITE
                               ? 0
                               : 2 * oldWhite + !(desired[y] & mask);
+      if (pass == FOLD_A2_SETTLE) {
+        unsigned code = (f->pairs[4 * y + x / 2] >> (4 * (x % 2))) & 15;
+        CHECK(code == ((shown[y] & mask) ? 0u : 3u));
+        continue;
+      }
       CHECK(((f->pairs[4 * y + x / 2] >> (4 * (x % 2))) & 15u) == expected);
     }
   }
@@ -140,4 +145,35 @@ int main() {
     CHECK(update(true, {FOLD_SCAN_OK}));
     CHECK(shown == previous);
   }
+  bool qualityRows[5]{};
+  frame.quality_rows = qualityRows;
+  desired[2] ^= 0xc0;
+  CHECK(update(false, {FOLD_SCAN_OK}) && frame.needs_settle && qualityRows[2]);
+  desired[4] ^= 0x81;
+  CHECK(update(false, {FOLD_SCAN_OK}) && qualityRows[2] && qualityRows[4]);
+  outcomes = {FOLD_SCAN_OK};
+  scans.clear();
+  CHECK(fold_a2_settle(&frame, &io, true));
+  CHECK(scans == std::vector<FoldA2Pass>{FOLD_A2_SETTLE});
+  CHECK(!frame.needs_settle && shown == desired && !qualityRows[2] &&
+        !qualityRows[4]);
+  desired[4] ^= 0x55; // New input during conditioning.
+  CHECK(update(false, {FOLD_SCAN_OK}) && shown == desired);
+  outcomes = {FOLD_SCAN_UNDERRUN, FOLD_SCAN_OK, FOLD_SCAN_OK};
+  scans.clear();
+  CHECK(fold_a2_settle(&frame, &io, true) && shown == desired);
+  desired[1] ^= 0x20;
+  CHECK(update(false, {FOLD_SCAN_OK}));
+  outcomes = {FOLD_SCAN_FAILED};
+  scans.clear();
+  auto beforeSettle = shown;
+  CHECK(!fold_a2_settle(&frame, &io, true) && shown == beforeSettle);
+  CHECK(!update(false, {}));
+  CHECK(update(true, {FOLD_SCAN_OK}));
+  CHECK(std::all_of(qualityRows, qualityRows + 5,
+                    [](bool pending) { return pending; }));
+  outcomes = {FOLD_SCAN_OK, FOLD_SCAN_OK};
+  scans.clear();
+  CHECK(fold_a2_settle(&frame, &io, false));
+  CHECK(!frame.needs_settle && shown == desired);
 }

@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import struct
+import zlib
 import sys
 from pathlib import Path
 
@@ -17,6 +18,27 @@ if sorted(set(codes)) != list(codes) or len(font) != 4 + nglyph * 76:
 font_manifest = json.loads((sdk / "assets/sources.json").read_text())["output"]
 if hashlib.sha256(font).hexdigest() != font_manifest["sha256"]:
     sys.exit("Fold bitmap differs from the pinned font")
+atlas = (sdk / "assets/writing72.bin").read_bytes()
+large = json.loads((sdk / "assets/sources.json").read_text())["writing72"]
+if hashlib.sha256(atlas).hexdigest() != large["sha256"]:
+    sys.exit("Large writing font differs from manifest")
+total, pages = struct.unpack_from("<II", atlas)
+if total != nglyph + 95 or pages != (total + 7) // 8:
+    sys.exit("Incomplete writing font")
+offsets = struct.unpack_from(f"<{pages+1}I", atlas, 8)
+streams = memoryview(atlas)[8+4*(pages+1):]
+if offsets[0] or offsets[-1] != len(streams):
+    sys.exit("Invalid writing font offsets")
+for page, (a,b) in enumerate(zip(offsets, offsets[1:])):
+    raw = zlib.decompress(streams[a:b])
+    count = min(8, total-page*8)
+    if len(raw) != count*648:
+        sys.exit("Invalid writing font page")
+    for i in range(count):
+        n = page*8+i
+        cp = codes[n] if n<nglyph else 32+n-nglyph
+        if not chr(cp).isspace() and not any(raw[i*648:(i+1)*648]):
+            sys.exit(f"Blank writing glyph U+{cp:04X}")
 glyphs = {chr(cp) for cp in codes}
 for i, cp in enumerate(codes):
     pos = 4 + 4 * nglyph + 72 * i

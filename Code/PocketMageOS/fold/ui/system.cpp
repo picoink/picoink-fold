@@ -919,6 +919,7 @@ bool System::acceptsPinyin() const {
   return commandFocus() || page_ == Page::Text || (page_ == Page::External && apps_.textFocused());
 }
 void System::commitText(std::string_view text) {
+  lastInputMs_ = radioMillis();
   if (browsingOutline_ || text.empty() || !utf8::valid(text))
     return;
   dirty = true;
@@ -945,6 +946,7 @@ void System::commitText(std::string_view text) {
   }
 }
 void System::key(int k) {
+  lastInputMs_ = radioMillis();
   if (!k)
     return;
   dirty = true;
@@ -1293,30 +1295,28 @@ void System::listPaint() {
   for (int i = start; i < total && i < start + count; ++i) {
     int y = top + (i - start) * pitch;
     if (selected_ == i)
-      canvas_.rect(52, y - 24 * scale, Width - 104, pitch - 6);
+      canvas_.rect(52, y - 22 * scale, 6, 26 * scale);
     if (browsingOutline_) {
       auto pos = headings_[i];
       unsigned level;
       auto title = editor_.headingTitle(pos, level);
       int inset = (level - 1) * 18;
-      canvas_.text(76 + inset, y, shorten(title, (Width - 160 - inset) / scale), scale,
-                   i != selected_);
+      canvas_.text(76 + inset, y, shorten(title, (Width - 160 - inset) / scale), scale);
       continue;
     }
     if (page_ == Page::Tasks) {
       const auto fields = split(entries_[i].name, '|');
       if (fields.size() < 4)
         continue;
-      bool ink = selected_ != i;
-      canvas_.rect(76, y - 24, 26, 26, ink);
-      canvas_.rect(79, y - 21, 20, 20, !ink);
+      canvas_.rect(76, y - 24, 26, 26);
+      canvas_.rect(79, y - 21, 20, 20, false);
       if (fields[3] == "1")
-        canvas_.rect(84, y - 16, 10, 10, ink);
+        canvas_.rect(84, y - 16, 10, 10);
       auto date = fields[1];
       if (date.size() == 8)
         date.insert(6, "-").insert(4, "-");
       int right = Width - 76 - Canvas::measure(date);
-      canvas_.text(right, y, date, 1, ink);
+      canvas_.text(right, y, date, 1);
       std::string_view name = fields[0];
       size_t used = 0;
       int width = 0;
@@ -1329,10 +1329,10 @@ void System::listPaint() {
           break;
         used = next;
       }
-      canvas_.text(120, y, name.substr(0, used), scale, ink);
+      canvas_.text(120, y, name.substr(0, used), scale);
       if (used < name.size())
         canvas_.text(120, y + 32 * scale,
-                     shorten(std::string(name.substr(used)), (Width - 220) / scale), scale, ink);
+                     shorten(std::string(name.substr(used)), (Width - 220) / scale), scale);
       continue;
     }
     canvas_.text(76, y,
@@ -1341,7 +1341,7 @@ void System::listPaint() {
                              ? label(items_[i])
                              : items_[i],
                          (Width - 160) / scale),
-                 scale, i != selected_);
+                 scale);
   }
 }
 static void paragraph(Canvas& canvas, int x, int y, int width, const std::string& s) {
@@ -1665,6 +1665,8 @@ void System::terminal(std::string command) {
     termOutput_.erase(0, utf8::prev(termOutput_, termOutput_.size() - 8192 + 1));
 }
 void System::tick() {
+  const auto now = radioMillis();
+  pinyin_.serviceLearning(now, now - lastInputMs_ >= 750);
   unsigned revision = wifi_.revision;
   wifi_.tick();
   if (wifi_.revision != revision && page_ == Page::Wifi) {

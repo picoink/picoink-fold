@@ -7,12 +7,27 @@
 
 using namespace fold;
 namespace fs = std::filesystem;
+static void packedGlyphs() {
+  fold::Canvas c;
+  c.text(-7, 55, "阅", 2);
+  c.text(99, 120, "𬺓", 3);
+  c.rect(190, 112, 135, 90);
+  c.text(197, 178, "录F", 3, false);
+  c.text(1437, 1077, "字", 2);
+  uint64_t hash = 14695981039346656037ull;
+  for (int i = 0; i < fold::Height * fold::Stride; ++i)
+    hash = (hash ^ c.data()[i]) * 1099511628211ull;
+  if (hash != 0x233adb39a47fd019ull)
+    throw std::runtime_error("Scaled glyphs differ from reference raster");
+}
+
 int main() {
   char temp[] = "/tmp/fold-render-XXXXXX";
   if (!mkdtemp(temp))
     return 1;
   fs::path root(temp);
   try {
+    packedGlyphs();
     Canvas clipped;
     clipped.rect(-8, -1, Width + 16, 4);
     clipped.rect(0, 1, Width, 1, false);

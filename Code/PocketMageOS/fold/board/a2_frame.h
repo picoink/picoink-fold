@@ -6,7 +6,13 @@
 extern "C" {
 #endif
 
-typedef enum { FOLD_A2_EDIT, FOLD_A2_FULL, FOLD_A2_REPAIR_WHITE, FOLD_A2_REPAIR_TEXT } FoldA2Pass;
+typedef enum {
+  FOLD_A2_EDIT,
+  FOLD_A2_FULL,
+  FOLD_A2_REPAIR_WHITE,
+  FOLD_A2_REPAIR_TEXT,
+  FOLD_A2_SETTLE
+} FoldA2Pass;
 typedef enum { FOLD_SCAN_OK, FOLD_SCAN_UNDERRUN, FOLD_SCAN_FAILED } FoldScanResult;
 
 typedef struct {
@@ -15,6 +21,8 @@ typedef struct {
   uint8_t* pairs;  // Two virtual transition indices per byte, left pixel in the low nibble.
   bool* dirty;
   bool synchronized;
+  bool* quality_rows;  // Union of rows actually driven since the last quality pass.
+  bool needs_settle;
 } FoldA2Frame;
 
 typedef struct {
@@ -27,6 +35,9 @@ typedef struct {
 // establishes a baseline after startup or an unrecoverable scan failure.
 bool fold_a2_present(FoldA2Frame* frame, const uint8_t* image, const bool* damage, bool full,
                      const FoldPanelIo* io);
+
+// Recondition the affected bands to the verified image at panel quality.
+bool fold_a2_settle(FoldA2Frame* frame, const FoldPanelIo* io, bool has_gc16);
 
 #ifdef __cplusplus
 }

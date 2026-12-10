@@ -27,6 +27,22 @@ static bool encode(const uint8_t* target, const uint8_t* shown, uint8_t* out, si
   return changes != 0;
 }
 
+// INIT establishes white even when the preceding verified transport reported
+// neutral lines. Only rows that could have received pulses are restored.
+static FoldScanResult restore_rows(FoldA2Frame* f, const uint8_t* image, const FoldPanelIo* io) {
+  size_t stride = f->width / 8;
+  for (int y = 0; y < f->height; ++y)
+    if (f->dirty[y])
+      memset(f->pairs + y * stride * 4, 0, stride * 4);
+  FoldScanResult result = io->scan(f, FOLD_A2_REPAIR_WHITE);
+  if (result != FOLD_SCAN_OK)
+    return result;
+  for (int y = 0; y < f->height; ++y)
+    if (f->dirty[y])
+      encode(image + y * stride, NULL, f->pairs + y * stride * 4, stride);
+  return io->scan(f, FOLD_A2_REPAIR_TEXT);
+}
+
 bool fold_a2_present(FoldA2Frame* f, const uint8_t* image, const bool* damage, bool full,
                      const FoldPanelIo* io) {
   if (!full && !f->synchronized)
@@ -47,26 +63,54 @@ bool fold_a2_present(FoldA2Frame* f, const uint8_t* image, const bool* damage, b
     return false;
   }
   FoldScanResult result = io->scan(f, full ? FOLD_A2_FULL : FOLD_A2_EDIT);
-  if (!full && result == FOLD_SCAN_UNDERRUN) {
-    // The FIFO sent neutral pixels on a verified transport. Only previously
-    // driven rows can be uncertain. INIT first establishes white in these rows.
-    for (int y = 0; y < f->height; ++y)
-      if (f->dirty[y])
-        memset(f->pairs + y * stride * 4, 0, stride * 4);
-    result = io->scan(f, FOLD_A2_REPAIR_WHITE);
-    if (result == FOLD_SCAN_OK) {
-      for (int y = 0; y < f->height; ++y)
-        if (f->dirty[y])
-          encode(image + y * stride, NULL, f->pairs + y * stride * 4, stride);
-      result = io->scan(f, FOLD_A2_REPAIR_TEXT);
-    }
-  }
+  if (!full && result == FOLD_SCAN_UNDERRUN)
+    result = restore_rows(f, image, io);
   io->end();
   f->synchronized = result == FOLD_SCAN_OK;
   if (f->synchronized) {
+    if (f->quality_rows) {
+      for (int y = 0; y < f->height; ++y)
+        if (full || f->dirty[y])
+          f->quality_rows[y] = true;
+      f->needs_settle = true;
+    }
     for (int y = 0; y < f->height; ++y)
       if (full || f->dirty[y])
         memcpy(f->shown + y * stride, image + y * stride, stride);
+  }
+  return f->synchronized;
+}
+
+bool fold_a2_settle(FoldA2Frame* f, const FoldPanelIo* io, bool has_gc16) {
+  if (!f->synchronized || !f->needs_settle)
+    return f->synchronized;
+  size_t stride = f->width / 8;
+  for (int y = 0; y < f->height; ++y) {
+    f->dirty[y] = f->quality_rows[y];
+    if (!has_gc16 || !f->dirty[y])
+      continue;
+    for (size_t i = y * stride; i < (y + 1) * stride; ++i) {
+      // GC16 virtual indices 0 and 3 are the calibrated black-to-black and
+      // white-to-white sequences. White background pixels need conditioning too.
+      unsigned white = 255 ^ f->shown[i];
+      uint16_t left = 3 * lanes[white >> 4], right = 3 * lanes[white & 15];
+      f->pairs[4 * i] = (uint8_t)left;
+      f->pairs[4 * i + 1] = left >> 8;
+      f->pairs[4 * i + 2] = (uint8_t)right;
+      f->pairs[4 * i + 3] = right >> 8;
+    }
+  }
+  f->synchronized = io->begin(false);
+  if (f->synchronized) {
+    FoldScanResult result = has_gc16 ? io->scan(f, FOLD_A2_SETTLE) : restore_rows(f, f->shown, io);
+    if (has_gc16 && result == FOLD_SCAN_UNDERRUN)
+      result = restore_rows(f, f->shown, io);
+    io->end();
+    f->synchronized = result == FOLD_SCAN_OK;
+  }
+  if (f->synchronized) {
+    memset(f->quality_rows, 0, f->height * sizeof(bool));
+    f->needs_settle = false;
   }
   return f->synchronized;
 }

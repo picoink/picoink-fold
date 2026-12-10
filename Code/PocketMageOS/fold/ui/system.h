@@ -51,6 +51,9 @@ class System {
   const Pinyin& ime() const {
     return pinyin_;
   }
+  bool writingSurface() const {
+    return (acceptsPinyin() && !commandFocus()) || !pinyin_.spelling().empty();
+  }
   void paint(bool force = false);
   const ScreenRows& changedRows() const {
     return changedRows_;
@@ -74,6 +77,7 @@ class System {
   Canvas canvas_;
   Apps apps_;
   Pinyin pinyin_;
+  uint64_t lastInputMs_ = 0;
   bool chinese_ = true, imeEnabled_ = true, composePrompt_ = false;
   bool acceptsPinyin() const;
   bool commandFocus() const;

@@ -8,6 +8,7 @@
 
 #include "fold_utf8.h"
 #include "pm_fold.h"
+#include "wifi.h"
 
 namespace fold {
 namespace {
@@ -84,6 +85,7 @@ void Pinyin::reset() {
   if (!spelling_.empty())
     ++revision_;
   spelling_.clear();
+  candidatesDirty_ = false;
   candidates_.clear();
   first_ = 0;
 }
@@ -96,15 +98,74 @@ void Pinyin::learn(const std::string& word) {
   }
   auto& count = learned_[key];
   count = std::min(65535u, count + 1);
+  lastChange_ = radioMillis();
+  if (generation_ == saved_ || generation_ == writing_)
+    oldest_ = lastChange_;
+  ++generation_;
+}
+
+std::string Pinyin::serialize() const {
   std::string file;
   for (const auto& [entry, n] : learned_)
     file += entry.first + "\t" + entry.second + "\t" + std::to_string(n) + "\n";
-  store_.write(memoryPath, file);
+  return file;
 }
-void Pinyin::search() {
+
+void* Pinyin::writeSnapshot(void* instance) {
+  auto& ime = *static_cast<Pinyin*>(instance);
+  ime.success_ = ime.store_.write(memoryPath, ime.snapshot_);
+  ime.complete_.store(true, std::memory_order_release);
+  return nullptr;
+}
+
+void Pinyin::serviceLearning(uint64_t now, bool inputIdle) {
+  if (writing_) {
+    if (!complete_.load(std::memory_order_acquire))
+      return;
+    pthread_join(writer_, nullptr);
+    if (success_) {
+      saved_ = writing_;
+      backoffMs_ = 500;
+    } else {
+      retryAt_ = now + backoffMs_;
+      backoffMs_ = std::min(30000u, backoffMs_ * 2);
+    }
+    writing_ = 0;
+    snapshot_.clear();
+  }
+  if (saved_ == generation_ || now < retryAt_ ||
+      ((!inputIdle || now - lastChange_ < 750) && now - oldest_ < 5000))
+    return;
+  snapshot_ = serialize();
+  complete_.store(false, std::memory_order_relaxed);
+  if (pthread_create(&writer_, nullptr, writeSnapshot, this) == 0) {
+    writing_ = generation_;
+  } else {
+    retryAt_ = now + backoffMs_;
+    backoffMs_ = std::min(30000u, backoffMs_ * 2);
+  }
+}
+
+Pinyin::~Pinyin() {
+  if (writing_) {
+    pthread_join(writer_, nullptr);
+    if (success_)
+      saved_ = writing_;
+  }
+  if (saved_ != generation_)
+    store_.write(memoryPath, serialize());
+}
+void Pinyin::spellingChanged() {
   ++revision_;
-  candidates_.clear();
   first_ = 0;
+  candidatesDirty_ = true;
+}
+
+void Pinyin::ensureCandidates() const {
+  if (!candidatesDirty_)
+    return;
+  candidatesDirty_ = false;
+  candidates_.clear();
   std::string flat;
   uint64_t breaks = 0;
   for (char c : spelling_) {
@@ -179,7 +240,7 @@ bool Pinyin::key(int k, std::string& commit) {
   if ((k >= 'a' && k <= 'z') || (k == '\'' && !spelling_.empty())) {
     if (spelling_.size() < 48 && !(k == '\'' && spelling_.back() == '\'')) {
       spelling_ += char(k);
-      search();
+      spellingChanged();
     }
     return true;
   }
@@ -187,7 +248,7 @@ bool Pinyin::key(int k, std::string& commit) {
     return false;
   if (k == PM_BACKSPACE) {
     spelling_.pop_back();
-    search();
+    spellingChanged();
     return true;
   }
   if (k == PM_ESCAPE) {
@@ -200,6 +261,7 @@ bool Pinyin::key(int k, std::string& commit) {
     return true;
   }
   if (k == '-' || k == '=') {
+    ensureCandidates();
     auto oldPage = first_;
     if (k == '-' && first_ >= pageSize)
       first_ -= pageSize;
@@ -210,6 +272,7 @@ bool Pinyin::key(int k, std::string& commit) {
     return true;
   }
   if (k == ' ' || (k >= '1' && k <= '5')) {
+    ensureCandidates();
     size_t index = first_ + (k == ' ' ? 0 : k - '1');
     if (index < candidates_.size()) {
       commit = candidates_[index];

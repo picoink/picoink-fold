@@ -1,5 +1,6 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../ui/sources.cmake")
 fold_embed(fold_han24 "${fold_sdk}/assets/han24.bin" han_asset)
+fold_embed(fold_writing72 "${fold_sdk}/assets/writing72.bin" writing_asset)
 if(NOT CONFIG_FOLD_ORIGINAL_V7)
     set(board_keys "../board/demo_keys.c")
 endif()
@@ -7,10 +8,10 @@ option(FOLD_DEVICE_ACCEPTANCE "Run isolated on-board acceptance instead of the n
 if(FOLD_DEVICE_ACCEPTANCE)
     list(APPEND board_keys "../tests/device_acceptance.cpp")
 endif()
-idf_component_register(SRCS ${han_asset} "main.cpp" "device.cpp" "wifi_device.cpp" "../board/panel.c" "../board/a2_frame.c" ${board_keys}
+idf_component_register(SRCS ${han_asset} ${writing_asset} "${fold_sdk}/src/writing_font.cpp" "main.cpp" "presenter.cpp" "panel_worker.cpp" "device.cpp" "wifi_device.cpp" "../board/panel.c" "../board/panel_flash.c" "../board/a2_frame.c" ${board_keys}
     ${fold_sources} "${fold_sdk}/src/display.cpp" "${fold_sdk}/src/input.cpp" "${fold_sdk}/src/store.cpp"
-    INCLUDE_DIRS "../board" ${fold_includes} "${fold_sdk}/third_party/font"
-    REQUIRES esp_wifi esp_event esp_netif epdiy elf_loader esp_driver_uart esp_adc fatfs nvs_flash esp_timer mbedtls esp_partition)
+    INCLUDE_DIRS "." "../board" ${fold_includes} "${fold_sdk}/third_party/font"
+    REQUIRES pthread esp_wifi esp_event esp_netif epdiy elf_loader esp_driver_uart esp_adc fatfs nvs_flash esp_timer mbedtls esp_partition)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${fold_defines})
 if(FOLD_DEVICE_ACCEPTANCE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE FOLD_DEVICE_ACCEPTANCE=1)
@@ -23,3 +24,13 @@ if(FOLD_A2_PROFILE AND NOT CMAKE_SCRIPT_MODE_FILE)
     get_filename_component(profile "${FOLD_A2_PROFILE}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE FOLD_A2_PROFILE="${profile}")
 endif()
+
+set(FOLD_INDOOR_PROFILES "" CACHE FILEPATH "Local ED060KD1C2 indoor profiles from tools/indoor_profiles.py")
+if(FOLD_INDOOR_PROFILES AND NOT CMAKE_SCRIPT_MODE_FILE)
+    get_filename_component(indoor_header "${FOLD_INDOOR_PROFILES}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE FOLD_INDOOR_PROFILES="${indoor_header}")
+endif()
+
+foreach(operation read read_raw write write_raw erase_range)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_partition_${operation}")
+endforeach()

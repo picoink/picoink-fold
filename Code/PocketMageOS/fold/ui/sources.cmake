@@ -34,7 +34,7 @@ function(fold_check_assets target python)
         COMMAND "${python}" "${root}/tools/check_assets.py"
         COMMAND "${CMAKE_COMMAND}" -E touch "${check}"
         DEPENDS "${root}/tools/check_assets.py" "${root}/assets/rime.bin" "${root}/assets/rime.json"
-            "${fold_sdk}/assets/han24.bin" "${fold_sdk}/assets/sources.json" "${fold_sdk}/examples/chinese_note/main.cpp"
+            "${fold_sdk}/assets/writing72.bin" "${fold_sdk}/assets/han24.bin" "${fold_sdk}/assets/sources.json" "${fold_sdk}/examples/chinese_note/main.cpp"
             "${root}/main/main.cpp" ${ui_sources}
         VERBATIM)
     add_custom_target(fold_check_glyphs DEPENDS "${check}")

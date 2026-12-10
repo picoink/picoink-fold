@@ -147,13 +147,23 @@ idf.py -D FOLD_STORAGE_SOURCE=/tmp/fold-seed build
 
 正文保留上次显示的文字行和光标位置，默认字号下单行编辑只重绘 64 行像素。拼音候选栏占底部 136 行。切换页面或关闭遮住正文的对话框会重建画面。USB 串口在面板扫描期间继续接收字节，下一批输入合并显示。停打后保持当前画面，编辑页时钟随下一次操作更新。
 
-原版 V7 和 GPIO46 兼容板都沿用 `ed060kd1_serial` 的 ED060KD1C2 校准。默认温区为 9°C 至低于 12°C，40 MHz 下一帧分两段各扫描 536 行。每批变化使用 23 帧差分驱动加 1 帧保持，原色像素保持中性。启动或 Ctrl-R 执行 10 MHz 清屏和 A2 重绘。GPIO46 兼容板也支持按中键重绘。其他环境温度可在构建时传入该温度对应的 A2/INIT 校准头文件，例如 `idf.py -D FOLD_A2_PROFILE=/absolute/path/kd1_a2.h build`。
+ED060KD1C2 打字时用 A2 差分驱动，停笔约 1.2 秒后补清变化行，切换应用后补清整页。原版 V7 室内固件从 TPS65185 读取温度并选择配套 A2、GC16 与 INIT。屏幕使用 40 MHz 像素时钟和每段 536 行的双段扫描。Ctrl-R 会清屏并重绘，GPIO46 板也可按中键重绘。单温区构建支持通过 `FOLD_A2_PROFILE` 选择 A2/INIT，仓库附带的基础档位为 9°C 至低于 12°C。
+
+室内固件从本地 ED060KD1C2 校准文件生成温区表。生成器校验面板文件和解码器 SHA-256、85 Hz 帧率、供电参数、极性及终态。使用 [固定版本的 WBF 解码器](https://github.com/hsw/onyx-rc2-waveform/blob/d9a0e42f7fd7fed4014f9170e49b20a29b9e3046/wbf.py)和自己的 WBF，从本目录运行以下命令。单温区构建停笔后使用已配对的 INIT 回白和 A2 重写。
+
+```sh
+mkdir -p build-v7-fast
+python3 tools/indoor_profiles.py /path/to/ebc_waveform.bin /path/to/wbf.py build-v7-fast/indoor.h
+idf.py -B build-v7-fast -D SDKCONFIG="$PWD/build-v7-fast/sdkconfig" \
+    -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v7' \
+    -D FOLD_INDOOR_PROFILES="$PWD/build-v7-fast/indoor.h" build
+```
 
 驱动核对帧周期、两次 VSYNC 和最终 DMA 描述符。可定位的供数缺行只对本次驱动过的行回白并重绘一次。扫描状态无法确认时，固件保留文稿并等待手动重绘。
 
 ## 真机与模拟器验收
 
-本次各平台结果、固件大小和对照测量见 [六寸屏验收记录](ACCEPTANCE.md)。日常升级已有 Fold 分区的 V7 使用 `idf.py -B build-v7 -p PORT app-flash`。
+六寸界面和应用测试见[六寸屏验收记录](ACCEPTANCE.md)。连续输入、字形和停笔补清见[输入与画质验收](INPUT_QUALITY.md)。日常升级已有 Fold 分区的 V7 使用 `idf.py -B build-v7 -p PORT app-flash`。
 
 专用验收固件在板载 FAT 临时目录和独立的 `FoldTest` NVS 中测试输入、显示、文件与两个应用槽。它等待主机实际发送 USB 字节，并在结束时删除本次测试数据。复测命令从 Fold 固件目录运行。
 

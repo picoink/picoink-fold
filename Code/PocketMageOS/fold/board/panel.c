@@ -1,6 +1,7 @@
 #include "panel.h"
 
 #include "a2_frame.h"
+#include "panel_flash.h"
 #ifdef FOLD_A2_PROFILE
 #include FOLD_A2_PROFILE
 #else
@@ -13,10 +14,44 @@
 #include "esp_timer.h"
 #include "output_lcd/lcd_driver.h"
 
+typedef struct {
+  int low, high, edit_count, init_count;
+  const uint8_t (*edit)[64];
+  const uint8_t (*init)[64];
+  int quality_count;
+  const uint8_t (*quality)[64];
+} FoldProfile;
+static const FoldProfile fallback = {
+    A2_TEMP_LOW, A2_TEMP_HIGH, sizeof a2_lut / 64, sizeof recovery_lut / 64, a2_lut, recovery_lut};
+static const FoldProfile* profile = &fallback;
+#if defined(FOLD_INDOOR_PROFILES) && defined(CONFIG_FOLD_ORIGINAL_V7)
+#include FOLD_INDOOR_PROFILES
+static void sample_profile(void) {
+  static int64_t next;
+  int64_t now = esp_timer_get_time();
+  if (now < next)
+    return;
+  int degrees = 0;
+  esp_err_t err = epd_v7_read_temperature(&degrees);
+  profile = &fallback;
+  if (err == ESP_OK)
+    for (size_t i = 0; i < sizeof indoor / sizeof *indoor; ++i)
+      if (indoor[i].low <= degrees && degrees < indoor[i].high) {
+        profile = &indoor[i];
+        break;
+      }
+  next = now + (profile == &fallback ? 10000000 : 60000000);
+  ESP_LOGI("fold", "thermistor=%s reading=%d valid=%d profile=[%d,%d) A2=%d INIT=%d",
+           esp_err_to_name(err), degrees, err == ESP_OK, profile->low, profile->high,
+           profile->edit_count, profile->init_count);
+}
+#endif
+
 static FoldA2Frame frame;
 static int64_t batch_started;
 
 void fold_panel_init(void) {
+  fold_scan_guard_init();
 #ifdef CONFIG_FOLD_ORIGINAL_V7
   ESP_LOGI("fold", "Board: original EPDiy V7 (PCA9535/TPS65185)");
   epd_init(&epd_board_v7, &ED060KD1, EPD_LUT_64K);
@@ -29,7 +64,10 @@ void fold_panel_init(void) {
   frame.shown = heap_caps_calloc(pixels / 8, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   frame.pairs = heap_caps_aligned_alloc(16, pixels / 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   frame.dirty = heap_caps_calloc(frame.height, sizeof(bool), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  ESP_ERROR_CHECK(frame.shown && frame.pairs && frame.dirty ? ESP_OK : ESP_ERR_NO_MEM);
+  frame.quality_rows =
+      heap_caps_calloc(frame.height, sizeof(bool), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  ESP_ERROR_CHECK(frame.quality_rows && frame.shown && frame.pairs && frame.dirty ? ESP_OK
+                                                                                  : ESP_ERR_NO_MEM);
 }
 
 #ifdef CONFIG_FOLD_ORIGINAL_V7
@@ -44,18 +82,45 @@ static bool rails_ready(const char* stage, esp_err_t err, const EpdV7PowerStatus
 }
 #endif
 
+// Between consecutive typing scans the LCD driver disables output. The panel
+// worker independently expires this short rail-on interval, even if the UI stalls.
+static int64_t ready_until;
+static bool hold_after_scan;
+static bool typing, settling;
+
+int64_t fold_panel_ready_until(void) {
+  return ready_until;
+}
+
+void fold_panel_release(void) {
+  if (ready_until) {
+    epd_poweroff();
+    ready_until = 0;
+  }
+}
+
 static bool begin(bool full) {
 #ifdef CONFIG_FOLD_ORIGINAL_V7
   EpdV7PowerStatus s = {-1, -1, -1, -1};
-  esp_err_t err = epd_poweron_v7_with_status(&s);
+  if (full || esp_timer_get_time() >= ready_until)
+    fold_panel_release();
+  bool warm = ready_until != 0;
+  hold_after_scan = typing && !full;
+  esp_err_t err = warm ? epd_v7_read_power_status(&s) : epd_poweron_v7_with_status(&s);
   if (!rails_ready("startup", err, &s, full)) {
-    if (err == ESP_OK)
+    if (warm || err == ESP_OK)
       epd_poweroff();
+    ready_until = 0;
     return false;
   }
+#ifdef FOLD_INDOOR_PROFILES
+  if (!settling)
+    sample_profile();
+#endif
 #else
   epd_poweron();
 #endif
+  fold_scan_guard_enter();
   if (full) {
     epd_lcd_set_split_frame(false);
     epd_set_lcd_pixel_clock_MHz(10);
@@ -66,13 +131,16 @@ static bool begin(bool full) {
 
 static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
   bool reset = pass == FOLD_A2_REPAIR_WHITE;
-  EpdWaveformPhases phases = {
-      reset ? sizeof recovery_lut / sizeof *recovery_lut : sizeof a2_lut / sizeof *a2_lut,
-      reset ? recovery_lut[0] : a2_lut[0], NULL};
+  EpdWaveformPhases phases = {reset ? profile->init_count : profile->edit_count,
+                              reset ? profile->init[0] : profile->edit[0], NULL};
+  if (pass == FOLD_A2_SETTLE) {
+    phases.phases = profile->quality_count;
+    phases.luts = profile->quality[0];
+  }
   const EpdWaveformPhases* ranges[] = {&phases};
   const EpdWaveformMode mode = {MODE_EPDIY_WHITE_TO_GL16, 1, ranges};
   const EpdWaveformMode* modes[] = {&mode};
-  const EpdWaveformTempInterval interval = {A2_TEMP_LOW, A2_TEMP_HIGH};
+  const EpdWaveformTempInterval interval = {profile->low, profile->high};
   const EpdWaveform waveform = {1, 1, modes, &interval};
   if (!epd_lcd_set_split_frame(true))
     return FOLD_SCAN_FAILED;
@@ -81,7 +149,7 @@ static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
   EpdRect screen = epd_full_screen();
   enum EpdDrawError error = epd_draw_base(
       screen, f->pairs, screen, MODE_EPDIY_WHITE_TO_GL16 | MODE_PACKING_2PPB | PREVIOUSLY_WHITE,
-      A2_TEMP_LOW, f->dirty, NULL, &waveform);
+      profile->low, f->dirty, NULL, &waveform);
   EpdLcdDrawStats s = epd_lcd_last_draw_stats();
 #ifdef CONFIG_FOLD_ORIGINAL_V7
   EpdV7PowerStatus power = {-1, -1, -1, -1};
@@ -112,8 +180,53 @@ static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
              : FOLD_SCAN_FAILED;
 }
 
+static void end(void) {
+  if (hold_after_scan)
+    ready_until = esp_timer_get_time() + 250000;
+  else {
+    epd_poweroff();
+    ready_until = 0;
+  }
+  fold_scan_guard_leave();
+}
+static const FoldPanelIo io = {begin, scan, end};
+
+void fold_panel_condition_page(void) {
+  for (int y = 0; y < frame.height; ++y)
+    frame.quality_rows[y] = true;
+  frame.needs_settle = true;
+}
+
+bool fold_panel_needs_settle(void) {
+  return frame.needs_settle;
+}
+
+bool fold_panel_settle(int64_t now) {
+  batch_started = now;
+  typing = false;
+  settling = true;
+  unsigned rows = 0;
+  for (int y = 0; y < frame.height; ++y)
+    rows += frame.quality_rows[y];
+  ESP_LOGI(
+      "fold", "quality rows=%u mode=%s phases=%d", rows,
+      profile->quality_count ? "GC16" : "INIT+A2",
+      profile->quality_count ? profile->quality_count : profile->init_count + profile->edit_count);
+  bool ok = fold_a2_settle(&frame, &io, profile->quality_count > 0);
+  settling = false;
+  if (!ok)
+    fold_panel_release();
+  return ok;
+}
+
+void fold_panel_track_edits(bool eligible) {
+  typing = eligible;
+}
+
 bool fold_panel_update(const uint8_t* image, const bool* damage, bool full, int64_t received_us) {
   batch_started = received_us;
-  static const FoldPanelIo io = {begin, scan, epd_poweroff};
-  return fold_a2_present(&frame, image, damage, full, &io);
+  bool ok = fold_a2_present(&frame, image, damage, full, &io);
+  if (!ok)
+    fold_panel_release();
+  return ok;
 }

@@ -21,6 +21,7 @@ typedef struct {
 /** Capture status before shutting down the power rails on failure. */
 esp_err_t epd_poweron_v7_with_status(EpdV7PowerStatus* status);
 /** Sample the active power rails and clear-on-read fault registers before poweroff. */
+esp_err_t epd_v7_read_temperature(int* degrees);
 esp_err_t epd_v7_read_power_status(EpdV7PowerStatus* status);
 
 /** This is a Lilygo47 specific function

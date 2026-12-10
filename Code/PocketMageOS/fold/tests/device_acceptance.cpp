@@ -11,7 +11,9 @@
 #include "fold_input.h"
 #include "nvs.h"
 #include "panel.h"
+#include "presenter.h"
 #include "system.h"
+#include "uart_batch.h"
 namespace {
 using namespace fold;
 bool clearFixture(Store& store, const std::string& dir) {
@@ -84,6 +86,8 @@ void deviceAcceptance(fold::Module& module) {
     send("\t\t\x7f"
          "4\x13");
     draw("Task list");
+    fold_panel_condition_page();
+    verify(fold_panel_settle(esp_timer_get_time()), "Task page quality refresh");
     auto tasks = contents("/sys/tasks.txt");
     verify(tasks.rfind("你好|", 0) == 0 && tasks.find("|4|0") != tasks.npos,
            "Task name and priority on FAT");
@@ -134,13 +138,144 @@ void deviceAcceptance(fold::Module& module) {
     draw("ELF text focus and repaint");
   }
   {
+    setPreference("textScale", "2");
+    std::string sample;
+    for (int i = 0; i < 36; ++i)
+      sample += "会议记录 𬺓 Fold 混排 阅读阅读阅读阅读阅读阅读阅读阅读阅读阅读阅读阅读阅读\n";
+    verify(files.write("/mixed.txt", sample), "Benchmark fixture");
+    System os(files, module);
+    Presenter presenter;
+    auto draw = [&](const char* name, auto edit) {
+      ESP_LOGI("bench", "case=%s", name);
+      auto timestamp = esp_timer_get_time();
+      edit();
+      os.tick();
+      presenter.poll(os, timestamp, true);
+      while (presenter.busy()) {
+        vTaskDelay(1);
+        os.tick();
+        presenter.poll(os, esp_timer_get_time(), false);
+      }
+      return !presenter.failed();
+    };
+    bool drawn = draw("open", [&] {
+      os.commitText("/mixed.txt");
+      os.key(PM_ENTER);
+      os.key(PM_PAGE_DOWN);
+      os.key(PM_PAGE_DOWN);
+    });
+    for (int i = 0; drawn && i < 12; ++i) {
+      drawn = draw("insert", [&] { os.commitText("界"); }) &&
+              draw("delete", [&] { os.key(PM_BACKSPACE); }) &&
+              draw("split", [&] { os.key(PM_ENTER); }) &&
+              draw("join", [&] { os.key(PM_BACKSPACE); });
+      if (!drawn)
+        break;
+      for (char c : std::string("nihao"))
+        os.key(c);
+      drawn = draw("preedit", [] {}) && draw("commit", [&] { os.key(' '); }) &&
+              draw("remove_word", [&] {
+                os.key(PM_BACKSPACE);
+                os.key(PM_BACKSPACE);
+              });
+    }
+    // Accumulate the modified bands and resume typing while the quality scan owns them.
+    if (drawn) {
+      drawn =
+          draw("ink", [&] { os.commitText("目"); }) && draw("erase", [&] { os.key(PM_BACKSPACE); });
+      vTaskDelay(pdMS_TO_TICKS(1300));
+      presenter.poll(os, esp_timer_get_time(), false);
+      verify(presenter.busy(), "Idle text quality pass started");
+      drawn &= draw("during_cleanup", [&] { os.commitText("新"); });
+      drawn &= draw("after_cleanup", [&] { os.key(PM_BACKSPACE); });
+      vTaskDelay(pdMS_TO_TICKS(1300));
+      presenter.poll(os, esp_timer_get_time(), false);
+      verify(presenter.busy(), "Local quality refresh scheduled after typing");
+      while (presenter.busy()) {
+        vTaskDelay(1);
+        presenter.poll(os, esp_timer_get_time(), false);
+      }
+      drawn &= !presenter.failed();
+    }
+    std::string actual;
+    os.key(PM_SAVE);
+    verify(drawn && os.textScale() == 2 && files.read("/mixed.txt", actual) && actual == sample,
+           "48 px benchmark document restored");
+  }
+  {
     System os(files, module);
     SerialInput input([&](int key) { os.key(key); },
                       [&](std::string_view text) { os.commitText(text); });
+    files.write("/burst.txt", "");
+    os.commitText("/burst.txt");
+    os.key(PM_ENTER);
+    Presenter burst;
+    burst.poll(os, esp_timer_get_time(), false);
+    while (burst.busy()) {
+      vTaskDelay(1);
+      burst.poll(os, esp_timer_get_time(), false);
+    }
+    ESP_LOGI("acceptance", "Burst ready");
+    bool end = false;
+    unsigned events = 0, duringScan = 0;
+    size_t peak = 0;
+    auto limit = esp_timer_get_time() + 45000000;
+    while ((!end || burst.busy() || os.dirty) && esp_timer_get_time() < limit) {
+      auto batch = readUartBatch([&](uint8_t byte, int64_t t) {
+        if (byte == 0x1d)
+          end = true;
+        else if (byte != 0x1e) {
+          // Timestamp the actual inserting / selecting byte when its UART batch
+          // was received. An optional host separator can arrive in a later batch.
+          if ((byte >= 'A' && byte <= 'D') || byte == ' ' || byte == '1') {
+            ++events;
+            duringScan += burst.busy();
+            ESP_LOGI("burst", "event=%u received=%lld", events, t);
+          }
+          input.byte(byte, t / 1000);
+        }
+      });
+      peak = std::max(peak, batch.bytes);
+      input.poll(batch.received / 1000);
+      os.tick();
+      auto previous = burst.published();
+      burst.poll(os, batch.received, batch.bytes != 0);
+      if (burst.published() != previous)
+        ESP_LOGI("burst", "frame_upto=%u", events);
+      if (burst.failed())
+        break;
+    }
+    std::string expected, actual;
+    for (int i = 0; i < 100; ++i)
+      expected += char('A' + i % 4);
+    const char* words[] = {"你好", "重庆", "西安"};
+    for (int i = 0; i < 100; ++i)
+      expected += words[i % 3];
+    os.key(PM_SAVE);
+    ESP_LOGI("burst", "events=%u while_busy=%u peak_batch=%u", events, duringScan, unsigned(peak));
+    verify(end && events == 200 && duringScan && !burst.busy() && !burst.failed() &&
+               files.read("/burst.txt", actual) && expected == actual,
+           "200 sustained UART targets");
+  }
+  {
+    System os(files, module);
+    SerialInput input([&](int key) { os.key(key); },
+                      [&](std::string_view text) { os.commitText(text); });
+    Pinyin oracle(files);
+    std::string expected;
+    for (char k : std::string("shi="))
+      oracle.key(k, expected);
+    if (oracle.candidates().size() > 6 && oracle.first() == 5)
+      expected = oracle.candidates()[6];
     ESP_LOGI("acceptance", "UART acceptance ready");
+    Presenter presenter;
+    size_t peakBacklog = 0;
     bool finished = false;
     auto deadline = esp_timer_get_time() + 45000000;
-    while (!finished && esp_timer_get_time() < deadline) {
+    while ((!finished || presenter.busy() || os.dirty) && esp_timer_get_time() < deadline) {
+      size_t available = 0;
+      uart_get_buffered_data_len(UART_NUM_0, &available);
+      peakBacklog = std::max(peakBacklog, available);
       uint8_t bytes[256];
       int n = uart_read_bytes(UART_NUM_0, bytes, sizeof(bytes), pdMS_TO_TICKS(15));
       auto received = esp_timer_get_time();
@@ -152,14 +287,16 @@ void deviceAcceptance(fold::Module& module) {
       }
       input.poll(received / 1000);
       os.tick();
-      if (os.dirty || os.refresh) {
-        os.paint(os.refresh);
-        ok &= fold_panel_update(os.screen().data(), os.changedRows().data(), os.refresh, received);
-        os.refresh = false;
+      presenter.poll(os, received, n > 0);
+      if (presenter.failed()) {
+        ok = false;
+        break;
       }
     }
     std::string data;
-    verify(finished && files.read("/usb.md", data) && data == "你好重庆西安𬺓",
+    ESP_LOGI("acceptance", "Peak observed UART backlog %u bytes", (unsigned)peakBacklog);
+    verify(finished && !presenter.busy() && !expected.empty() && files.read("/usb.md", data) &&
+               data == "你好重庆西安𬺓" + expected,
            "USB writing during A2");
     verify(files.read("/应用便笺.txt", data) && data == "重庆𬺓你好西安", "USB to Xtensa ELF");
     verify(files.read("/sys/tasks.txt", data) && data.find("重庆|") != data.npos, "USB task entry");

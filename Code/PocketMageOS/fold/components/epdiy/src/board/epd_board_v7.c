@@ -1,4 +1,6 @@
 #include <stdint.h>
+#include <math.h>
+#include "esp_timer.h"
 #include "epd_board.h"
 #include "epdiy.h"
 
@@ -388,8 +390,31 @@ static void epd_board_poweroff(epd_ctrl_state_t* state) {
     epd_board_set_ctrl(state, &mask);
 }
 
-static float epd_board_ambient_temperature() {
-    return 20;
+esp_err_t epd_v7_read_temperature(int* degrees) {
+    if (!degrees) return ESP_ERR_INVALID_ARG;
+    if (epd_current_board() != &epd_board_v7 || !config_reg.wakeup)
+        return ESP_ERR_INVALID_STATE;
+    const uint8_t start[] = { TPS_REG_TMST1, 0x80 };
+    esp_err_t err = i2c_master_transmit(config_reg.i2c.tps, start, sizeof(start), 20);
+    const int64_t deadline = esp_timer_get_time() + 100000;
+    uint8_t reg = TPS_REG_TMST1, value = 0;
+    while (err == ESP_OK && esp_timer_get_time() < deadline) {
+        err = i2c_master_transmit_receive(config_reg.i2c.tps, &reg, 1, &value, 1, 20);
+        if (err != ESP_OK) break;
+        if (value & 0x20) {
+            reg = TPS_REG_TMST_VALUE;
+            err = i2c_master_transmit_receive(config_reg.i2c.tps, &reg, 1, &value, 1, 20);
+            if (err == ESP_OK) *degrees = (int8_t)value;
+            return err;
+        }
+        vTaskDelay(1);
+    }
+    return err == ESP_OK ? ESP_ERR_TIMEOUT : err;
+}
+
+static float epd_board_ambient_temperature(void) {
+    int degrees;
+    return epd_v7_read_temperature(&degrees) == ESP_OK ? (float)degrees : NAN;
 }
 
 static void set_vcom(int value) {

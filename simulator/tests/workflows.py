@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parents[1]
@@ -265,6 +266,48 @@ class Workflow(unittest.TestCase):
         self.client.close()
         self.start()
         self.assertEqual(self.cmd("state")["locale"], "en")
+        self.enter("txt")
+        self.assertEqual(self.cmd("serial", text="shi")["candidates"][0], chosen)
+
+    def test_learning_retry_during_repeated_commits(self):
+        self.enter("txt")
+        path = self.root / "flash/sys/ime-frequency.tsv"
+        blocker = path.with_name(path.name + ".fold-old")
+        blocker.mkdir()
+        self.cmd("serial", text="shi=")
+        chosen = self.cmd("state")["candidates"][1]
+        self.key("2")
+        self.assertFalse(path.exists())
+        self.cmd("advance", ms=800)  # Start a write that cannot recover its path.
+        time.sleep(.03)
+        self.cmd("state")
+        self.assertFalse(path.exists())
+        blocker.rmdir()
+        # Continue learning faster than the idle threshold for over five seconds.
+        for _ in range(24):
+            self.cmd("serial", text="nihao ")
+            self.cmd("advance", ms=250)
+        deadline = time.monotonic() + 2
+        while not path.exists() and time.monotonic() < deadline:
+            self.cmd("state")
+            time.sleep(.005)
+        self.assertIn(f"shi\t{chosen}\t1", path.read_text())
+        self.cmd("advance", ms=1000)
+        while "nihao\t你好\t24" not in path.read_text() and time.monotonic() < deadline:
+            self.cmd("state")
+            time.sleep(.005)
+        self.assertIn("nihao\t你好\t24", path.read_text())
+        self.cmd("serial", text="xi'an ")
+        self.key("save")
+        self.key("enter")
+        # Abrupt process termination bypasses the normal shutdown flush.
+        proc = self.client.process
+        proc.kill()
+        proc.wait(timeout=2)
+        proc.stdin.close()
+        proc.stdout.close()
+        self.start()
+        self.assertEqual((self.root / "flash/note.md").read_text(), chosen + "你好"*24 + "西安")
         self.enter("txt")
         self.assertEqual(self.cmd("serial", text="shi")["candidates"][0], chosen)
 
