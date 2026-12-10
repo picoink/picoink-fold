@@ -149,7 +149,7 @@ idf.py -D FOLD_STORAGE_SOURCE=/tmp/fold-seed build
 
 ED060KD1C2 打字、退格、移动光标和切换应用时用 A2 更新变化的像素，停笔后保持原画面。驱动累计实际发生的黑白像素变化，达到三屏等效变化量（4,656,768 次）后，等待输入空闲 3 秒，且距离上次整屏恢复至少 60 秒，再对当前画面执行一次全屏清理。在室内温区使用一次配套 GC16 驱动，成功后重新计数。重复提交同一画面不计数。原版 V7 室内固件从 TPS65185 读取温度并选择配套 A2、GC16 与 INIT。屏幕使用 40 MHz 像素时钟和每段 536 行的双段扫描。Ctrl-R 会清屏并重绘，GPIO46 板也可按中键重绘。单温区构建支持通过 `FOLD_A2_PROFILE` 选择 A2/INIT，仓库附带的基础档位为 9°C 至低于 12°C。
 
-室内固件从本地 ED060KD1C2 校准文件生成温区表。生成器校验面板文件和解码器 SHA-256、85 Hz 帧率、供电参数、极性及终态。使用 [固定版本的 WBF 解码器](https://github.com/hsw/onyx-rc2-waveform/blob/d9a0e42f7fd7fed4014f9170e49b20a29b9e3046/wbf.py)和自己的 WBF，从本目录运行以下命令。单温区构建停笔后使用已配对的 INIT 回白和 A2 重写。
+室内固件从本地 ED060KD1C2 校准文件生成温区表。生成器校验面板文件和解码器 SHA-256、85 Hz 帧率、供电参数、极性及终态。使用 [固定版本的 WBF 解码器](https://github.com/hsw/onyx-rc2-waveform/blob/d9a0e42f7fd7fed4014f9170e49b20a29b9e3046/wbf.py)和自己的 WBF，从本目录运行以下命令。单温区构建达到同一清理阈值后，使用配对的 INIT 回白和 A2 重写。
 
 ```sh
 mkdir -p build-v7-fast
