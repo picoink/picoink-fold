@@ -126,6 +126,11 @@ def check(port, log, text_size=48):
         edit(sample.encode())
         observe(time.monotonic() + 1)
 
+        for _ in range(2):
+            edit(b'\x02K0502\x03')  # Fold Keyboard Shift-Left
+        edit(b'\x1b')
+        record('TEST extended and cancelled a selection using differential scans')
+
         # Each Ctrl-O switches between the full document and its one-line outline.
         # Await a physical scan per key so the presenter cannot coalesce the toggles.
         for _ in range(32):

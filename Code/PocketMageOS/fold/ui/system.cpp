@@ -94,14 +94,14 @@ void icon(Canvas& canvas, const unsigned char* bits, int x, int y, int scale) {
       if (bits[row * 5 + col / 8] & (128 >> (col % 8)))
         canvas.rect(x + col * scale, y + row * scale, scale, scale);
 }
-std::string shorten(std::string_view line, int width) {
+std::string shorten(std::string_view line, int width, int scale = 1) {
   int used = 0;
-  const int available = width - Canvas::measure("...");
+  const int available = width - Canvas::measure("...", scale);
   size_t truncated = 0;
   for (size_t pos = 0; pos < line.size();) {
     uint32_t cp;
     utf8::take(line, pos, cp);
-    used += Canvas::advance(cp);
+    used += Canvas::advance(cp, scale);
     if (used > width)
       return std::string(line.substr(0, truncated)) + "...";
     if (used <= available)
@@ -1270,20 +1270,23 @@ std::string System::label(std::string_view text) const {
   return localized(text, chinese_);
 }
 void System::heading(std::string_view title) {
-  canvas_.text(56, 92, label(title), 2);
-  canvas_.rect(56, 120, Width - 112, 3);
   auto date = label(formatDate(clockNow(), "%a")) + formatDate(clockNow(), "  %Y-%m-%d   %H:%M");
-  canvas_.text(Width - 56 - Canvas::measure(date), 86, date);
+  int dateX = Width - 56 - Canvas::measure(date, PM_FONT_UI32);
+  canvas_.text(56, 92, shorten(label(title), dateX - 80, 2), 2);
+  canvas_.text(dateX, 88, date, PM_FONT_UI32);
+  canvas_.rect(56, 120, Width - 112, 3);
+}
+std::string System::inputModeTag() const {
+  return "Ctrl-G  " + label(imeEnabled() ? "Pinyin" : "Latin");
+}
+int System::footerTextWidth() const {
+  return Width - 112 - (acceptsPinyin() ? Canvas::measure(inputModeTag(), PM_FONT_UI32) + 24 : 0);
 }
 void System::footer(std::string_view hint) {
   canvas_.rect(56, ImeBar::StatusTop, Width - 112, 2);
-  canvas_.text(
-      56, Height - 30,
-      shorten(message_.empty() ? label(hint) : label(message_),
-              Width - 112 -
-                  (acceptsPinyin()
-                       ? Canvas::measure("Ctrl-G  " + label(imeEnabled() ? "Pinyin" : "Latin")) + 24
-                       : 0)));
+  canvas_.text(56, Height - 22,
+               shorten(message_.empty() ? label(hint) : label(message_), footerTextWidth(), PM_FONT_UI32),
+               PM_FONT_UI32);
 }
 int System::listTop() const {
   if (page_ == Page::Calendar)
@@ -1330,8 +1333,8 @@ void System::listPaint() {
       auto date = fields[1];
       if (date.size() == 8)
         date.insert(6, "-").insert(4, "-");
-      int right = Width - 76 - Canvas::measure(date);
-      canvas_.text(right, y, date, 1);
+      int right = Width - 76 - Canvas::measure(date, PM_FONT_UI32);
+      canvas_.text(right, y, date, PM_FONT_UI32);
       std::string_view name = fields[0];
       size_t used = 0;
       int width = 0;
@@ -1383,7 +1386,7 @@ void System::paintTaskForm(int bottom) {
   for (int i = 0; i < 3; ++i) {
     const int y = 213 + pitch * i;
     bool focus = taskField_ == i;
-    canvas_.text(78, y, label(TaskLabels[i]));
+    canvas_.text(78, y, label(TaskLabels[i]), PM_FONT_UI32);
     const auto& value = focus ? input_ : recordFields_[i];
     if (focus) {
       canvas_.rect(52, y - 28, 6, 144);
@@ -1475,22 +1478,27 @@ void System::paint(bool force) {
         break;
       }
       editor_.paint(canvas_, reuse ? &changedRows_ : nullptr, bar.top());
-      hint = (path_.empty() ? label("Untitled") : path_) + (editor_.modified ? " *" : "") +
-             "     " + label("Ctrl-S save  /  Ctrl-L size  /  Ctrl-O outline  /  Ctrl-F find");
-      if (editor_.marking()) hint = label("Mark set: move to select");
+      if (editor_.marking()) {
+        hint = label("Mark set: move to select");
+      } else {
+        auto tools = label("Ctrl-S save  /  Ctrl-L size  /  Ctrl-O outline  /  Ctrl-F find");
+        auto suffix = std::string(editor_.modified ? " *     " : "     ") + tools;
+        auto name = path_.empty() ? label("Untitled") : path_.substr(path_.rfind('/') + 1);
+        hint = shorten(name, footerTextWidth() - Canvas::measure(suffix, PM_FONT_UI32), PM_FONT_UI32) + suffix;
+      }
       break;
     case Page::Setup:
       if (setupStep_ == 0)
         canvas_.text(56, 200, "PocketMage Fold     /     ED060KD1");
       if (setupStep_ == 1)
-        canvas_.text(56, 200, label("Clock") + "     " + formatDate(clockNow(), "%Y-%m-%d %H:%M"));
+        canvas_.text(56, 200, label("Clock") + "     " + formatDate(clockNow(), "%Y-%m-%d %H:%M"), PM_FONT_UI32);
       if (setupStep_ == 2)
         canvas_.text(56, 200,
                      label("Use the arrow keys to move, Enter to choose and Esc to go back."));
       listPaint();
       break;
     case Page::Files:
-      canvas_.text(56, 175, directory_);
+      canvas_.text(56, 175, shorten(directory_, Width - 112, PM_FONT_UI32), PM_FONT_UI32);
       listPaint();
       hint = "Enter open   /   N new file   /   M new folder   /   R rename   /   Delete remove   "
              "/   Esc back";
@@ -1512,7 +1520,7 @@ void System::paint(bool force) {
         auto month = t.tm_mon;
         const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
         for (int i = 0; i < 7; ++i)
-          canvas_.text(70 + i * 185, 260, label(days[i]));
+          canvas_.text(70 + i * 185, 260, label(days[i]), PM_FONT_UI32);
         for (int d = 1; d <= 31; ++d) {
           time_t date = first + (d - 1) * 86400;
           struct tm q {};
@@ -1522,7 +1530,7 @@ void System::paint(bool force) {
           int cell = t.tm_wday + d - 1, x = 70 + cell % 7 * 185, y = 320 + cell / 7 * 50;
           if (d == day)
             canvas_.rect(x - 12, y - 31, 70, 43);
-          canvas_.text(x, y, std::to_string(d), 1, d != day);
+          canvas_.text(x, y, std::to_string(d), PM_FONT_UI32, d != day);
         }
       }
       listPaint();
@@ -1534,7 +1542,7 @@ void System::paint(bool force) {
       canvas_.text(56, 173,
                    shorten(selectedNetwork_.empty() ? status + "  " + wifi_.target + "  " + wifi_.ip
                                                     : selectedNetwork_,
-                           Width - 112));
+                           Width - 112, PM_FONT_UI32), PM_FONT_UI32);
       listPaint();
       hint = "Esc for Settings";
       break;
@@ -1625,10 +1633,10 @@ void System::paint(bool force) {
   }
 }
 void System::paintInputMode() {
-  auto tag = "Ctrl-G  " + label(imeEnabled() ? "Pinyin" : "Latin");
-  int x = Width - 56 - Canvas::measure(tag);
+  auto tag = inputModeTag();
+  int x = Width - 56 - Canvas::measure(tag, PM_FONT_UI32);
   canvas_.rect(x - 10, Height - 70, Width - x, 62, false);
-  canvas_.text(x, Height - 30, tag);
+  canvas_.text(x, Height - 22, tag, PM_FONT_UI32);
 }
 void System::terminal(std::string command) {
   termOutput_ += "> " + command + "\n";

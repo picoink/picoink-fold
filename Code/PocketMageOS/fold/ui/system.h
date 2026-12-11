@@ -100,6 +100,8 @@ class System {
   void changeSize();
   std::string positionKey() const;
   std::string label(std::string_view text) const;
+  std::string inputModeTag() const;
+  int footerTextWidth() const;
   void paintInputMode();
   int paintedBarTop_ = Height;
   Page page_ = Page::Home;

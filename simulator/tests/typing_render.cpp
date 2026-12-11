@@ -1,6 +1,7 @@
 #include "host.h"
 #include "ime_bar.h"
 #include "../../Code/PocketMageOS/fold/tests/caret_pixels.h"
+#include "../../Code/PocketMageOS/fold/tests/selection_pixels.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -57,6 +58,42 @@ static void caretSpacing() {
   }
 }
 
+static void reverseSelections() {
+  for (int scale : {1, 2, 3}) {
+    Editor e;
+    e.scale = scale;
+    e.open("国𬺓W");
+    Canvas screen;
+    ScreenRows damage{};
+    e.key(PM_RIGHT);
+    e.key(PM_EXTEND | PM_RIGHT);
+    e.paint(screen);
+    if (!test::reverseSelectionMatches(screen, scale, false))
+      throw std::runtime_error("Forward selection lost white glyphs or the caret gap");
+    e.key(PM_ESCAPE);
+    e.key(PM_MARK);
+    e.key(PM_LEFT);
+    e.paint(screen, &damage);
+    if (!test::reverseSelectionMatches(screen, scale, true))
+      throw std::runtime_error("Backward marked selection lost white glyphs or the caret gap");
+    e.key(PM_ESCAPE);
+    e.paint(screen, &damage);
+    if (!test::caretRowMatches(screen, scale, "国", "𬺓W"))
+      throw std::runtime_error("Cancelling left ink in the selected range");
+
+    e.open("国\r\n\r\nW");
+    e.key(PM_SELECT_ALL);
+    screen.clear();
+    e.paint(screen);
+    Canvas expected;
+    int y = 138;
+    expected.rect(36, y, 30 * scale, 26 * scale);
+    expected.text(36, y + 22 * scale, "国", scale, false);
+    expected.rect(36, y + 32 * scale, 6 * scale, 26 * scale);
+    if (std::memcmp(screen.data() + y * Stride, expected.data() + y * Stride, 63 * scale * Stride))
+      throw std::runtime_error("Incorrect selected CRLF or blank-line coverage");
+  }
+}
 int main() {
   char temp[] = "/tmp/fold-render-XXXXXX";
   if (!mkdtemp(temp))
@@ -65,6 +102,7 @@ int main() {
   try {
     packedGlyphs();
     caretSpacing();
+    reverseSelections();
     Canvas clipped;
     clipped.rect(-8, -1, Width + 16, 4);
     clipped.rect(0, 1, Width, 1, false);

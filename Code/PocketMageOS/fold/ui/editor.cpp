@@ -498,7 +498,7 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom) {
           if (hlEnd > caret) right += caretSpan(scale);
         }
         if (hlEnd > text.size()) right += 6 * scale;
-        canvas.rect(left, baseline + 3 * scale, right - left, 2 * scale);
+        canvas.invertRect(left, baseline - 22 * scale, right - left, 26 * scale);
       }
       previous.highlightBegin = hlBegin;
       previous.highlightEnd = hlEnd;

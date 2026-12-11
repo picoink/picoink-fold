@@ -11,6 +11,7 @@
 #include "fold_input.h"
 #include "ime_bar.h"
 #include "caret_pixels.h"
+#include "selection_pixels.h"
 #include "nvs.h"
 #include "panel.h"
 #include "presenter.h"
@@ -33,7 +34,8 @@ bool glyphsMatch(const Canvas& screen, std::string_view word, int baseline, int 
   expected.text(left, baseline, word, scale);
   int right = left + Canvas::measure(word, scale);
   bool ink = false;
-  for (int y = baseline - 21 * scale; y < baseline + 3 * scale; ++y) {
+  int size = scale == PM_FONT_UI32 ? 32 : 24 * scale;
+  for (int y = baseline - 7 * size / 8; y < baseline + size / 8; ++y) {
     for (int x = left; x < right; ++x) {
       auto offset = y * Stride + x / 8;
       auto mask = 0x80 >> (x % 8);
@@ -102,6 +104,16 @@ void deviceAcceptance(fold::Module& module) {
       return value;
     };
     draw("Welcome full A2");
+    {
+      time_t now = time(nullptr);
+      struct tm date {};
+      gmtime_r(&now, &date);
+      char stamp[40]{};
+      strftime(stamp, sizeof(stamp), "%Y-%m-%d   %H:%M", &date);
+      int x = Width - 56 - Canvas::measure(stamp, PM_FONT_UI32);
+      verify(glyphsMatch(os.screen(), std::string_view(stamp, 10), 88, PM_FONT_UI32, x),
+             "32 px system date");
+    }
     verify(!fold_panel_needs_settle(), "Full refresh has no idle flash");
     {
       const uint8_t* welcome = os.screen().data();
@@ -163,6 +175,10 @@ void deviceAcceptance(fold::Module& module) {
                                    os.screen().data() + Height * Stride);
     send("chongqing");
     draw("Large candidate bar on the panel");
+    const std::string modeTag = "Ctrl-G  拼音";
+    verify(glyphsMatch(os.screen(), modeTag, Height - 22, PM_FONT_UI32,
+                       Width - 56 - Canvas::measure(modeTag, PM_FONT_UI32)),
+           "32 px input-mode toolbar under active candidates");
     verify(glyphsMatch(os.screen(), "重庆", 967, 3), "72 px editor candidate glyphs");
     send("\x1b");
     send("zhonghuarenmingongheguo");
@@ -235,7 +251,7 @@ void deviceAcceptance(fold::Module& module) {
     send("b\rnihao \x13");
     verify(contents("/应用便笺.txt") == "重庆𬺓你好", "UTF-8 ELF reopen");
     draw("ELF text focus and repaint");
-    verify(glyphsMatch(os.screen(), "已保存", Height - 30, 1, 56), "ELF save status in footer");
+    verify(glyphsMatch(os.screen(), "已保存", Height - 22, PM_FONT_UI32, 56), "ELF save status in footer");
     std::vector<uint8_t> elfFooter(os.screen().data() + ImeBar::StatusTop * Stride,
                                    os.screen().data() + Height * Stride);
     send("hh");
@@ -257,7 +273,12 @@ void deviceAcceptance(fold::Module& module) {
       os.key(PM_RIGHT);
       draw("Move caret across supplementary character");
       verify(test::caretRowMatches(os.screen(), size, "国𬺓", "W"), "Restore glyph after caret moved");
-      os.key(PM_LEFT);
+      os.key(PM_EXTEND | PM_LEFT);
+      draw("Extend selection over supplementary glyph");
+      verify(test::reverseSelectionMatches(os.screen(), size, true), "Black selection with white glyph");
+      os.key(PM_ESCAPE);
+      draw("Cancel reverse selection");
+      verify(test::caretRowMatches(os.screen(), size, "国", "𬺓W"), "Deselect restores original strokes");
       os.key(PM_SIZE);
     }
   }
