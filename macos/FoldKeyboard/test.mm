@@ -116,13 +116,16 @@ int main(int argc, char** argv) {
         [button performClick:nil];
         check(!serial.path, "disconnected");
         [keyboard insertText:@"tasks" replacementRange:NSMakeRange(NSNotFound, 0)];
-        if (phase == "open") {
-          fwrite(log.bytes, 1, log.length, stdout);
-          puts("PASS quit Mac client with unsaved V7 document");
-          return 0;
-        }
         spin(.3);
         connect();
+        if (phase == "open") {
+          spin(.5);
+          fwrite(log.bytes, 1, log.length, stdout);
+          puts("PASS disconnect/reconnect; quitting Mac client with V7 document unsaved");
+          fflush(stdout);
+          [NSApp terminate:nil];
+          return 0;
+        }
       }
       spin(1.5);
       std::string_view before(static_cast<const char*>(log.bytes), log.length);
