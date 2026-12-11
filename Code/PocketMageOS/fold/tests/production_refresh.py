@@ -1,0 +1,126 @@
+"""Exercise the unmodified V7 firmware through its USB keyboard and scan log.
+
+Start with onboarding complete, PIN lock off, 48 px text and the current document saved.
+This test reboots the board, writes an untitled Markdown sample, then discards it.
+"""
+import argparse
+from pathlib import Path
+import re
+import time
+
+import serial
+
+
+def check(port, log):
+    started = time.monotonic()
+    full_scans = 0
+    cleanups = 0
+    permit_cleanup = False
+
+    with serial.Serial() as uart:
+        uart.baudrate = 115200
+        uart.timeout = 0.06
+        uart.dtr = uart.rts = False
+        uart.port = port
+        uart.open()
+
+        def record(text):
+            log.write(f'{time.monotonic() - started:.3f} {text}\n')
+            log.flush()
+
+        def receive():
+            nonlocal full_scans, cleanups
+            line = uart.readline().decode(errors='replace').strip()
+            if line:
+                record(line)
+            if any(tag in line for tag in ('Panel unverified', ' err=', 'Guru Meditation',
+                                           'abort() was called', 'A2 pass=2 ', 'A2 pass=3 ')):
+                raise RuntimeError(line)
+            if 'A2 pass=1 ' in line:
+                full_scans += 1
+                if full_scans > 1:
+                    raise RuntimeError('Unexpected second full initialization')
+            if 'full cleanup transitions=' in line:
+                cleanups += 1
+                if not permit_cleanup or cleanups != 1:
+                    raise RuntimeError('Unexpected automatic cleanup: ' + line)
+            if 'A2 pass=4 ' in line and not permit_cleanup:
+                raise RuntimeError('Unexpected GC16 waveform: ' + line)
+            return line
+
+        def until(pattern, timeout=12):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                line = receive()
+                if re.search(pattern, line):
+                    return line
+            raise RuntimeError('Missing ' + pattern)
+
+        def observe(deadline):
+            while time.monotonic() < deadline:
+                receive()
+
+        def edit(keys):
+            sent = time.monotonic()
+            uart.write(keys)
+            until(r'A2 pass=0 frames=\d+ rows=1072 ')
+            return sent
+
+        uart.rts = True
+        time.sleep(.12)
+        uart.rts = False
+        until(r'Board: original EPDiy V7')
+        until(r'Page Home, writing size 48 px')
+        until(r'A2 pass=1 frames=\d+ rows=1072 ')
+        baseline = time.monotonic()
+        uart.write(b'txt\r')
+        until(r'Page TXT,')
+        until(r'A2 pass=0 ')
+        body = '会议记录重庆阅读编辑简体中文标点和清晰笔画'
+        sample = '# 会议记录\r' + '\r'.join([body] * 14)
+        edit(sample.encode())
+        observe(time.monotonic() + 1)
+
+        # Each Ctrl-O switches between the full document and its one-line outline.
+        # Await a physical scan per key so the presenter cannot coalesce the toggles.
+        for _ in range(32):
+            edit(b'\x0f')
+        record('TEST 32 document/outline toggles complete')
+        if time.monotonic() - baseline > 49:
+            raise RuntimeError('Too little time left to test the initial cooldown')
+        observe(baseline + 54)
+        record('TEST no cleanup during initial cooldown')
+        moves = 0
+        while time.monotonic() < baseline + 64:
+            last_key = edit(b'\x1b[D' if moves % 2 == 0 else b'\x1b[C')
+            moves += 1
+            observe(last_key + .8)
+        record('TEST input continued beyond initial cooldown')
+        permit_cleanup = True
+        until(r'full cleanup transitions=4656768 mode=GC16 phases=\d+', timeout=4)
+        idle = time.monotonic() - last_key
+        if not 2.9 <= idle <= 3.5:
+            raise RuntimeError(f'Unexpected idle interval: {idle:.3f}s')
+        record(f'TEST automatic cleanup after {idle:.3f}s idle; sending text during GC16')
+        uart.write('验'.encode())
+        until(r'A2 pass=4 frames=\d+ rows=1072 ')
+        permit_cleanup = False
+        after = time.monotonic()
+        until(r'A2 pass=0 frames=\d+ rows=1072 ')
+        observe(after + 65)
+        record('TEST next edit displayed; 65s without repeated cleanup')
+        edit(b'\x1b')
+        uart.write(b'd\r')
+        until(r'Page Home,')
+        until(r'A2 pass=0 ')
+        observe(time.monotonic() + 3.5)
+        record(f'PASS initial_full={full_scans} automatic_full={cleanups} page=Home')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('port')
+    parser.add_argument('--log', type=Path, required=True)
+    args = parser.parse_args()
+    with args.log.open('x', encoding='utf-8') as output:
+        check(args.port, output)
