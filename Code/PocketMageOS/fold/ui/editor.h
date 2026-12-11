@@ -16,7 +16,8 @@ class Editor {
   std::string fileContent() const;
   bool key(int key);
   // Pass damage only when the canvas still contains the preceding editor frame.
-  void paint(Canvas& canvas, ScreenRows* damage = nullptr, int bottom = Height - 138);
+  void paint(Canvas& canvas, ScreenRows* damage = nullptr, int bottom = Height - 138,
+             bool showCaret = true);
   const std::string& content() const {
     return text_;
   }
@@ -58,6 +59,7 @@ class Editor {
   size_t cursor_ = 0, top_ = 0, topStart_ = 0;
   size_t topBeforeCandidates_ = std::string::npos;
   int paintedScale_ = 0;
+  bool paintedCaret_ = true;
   bool layoutDirty_ = true;
   struct VisibleRow {
     std::string text;

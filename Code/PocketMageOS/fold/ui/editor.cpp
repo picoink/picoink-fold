@@ -399,11 +399,11 @@ bool Editor::key(int key) {
   }
   return false;
 }
-void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom) {
+void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom, bool showCaret) {
   const int pitch = LinePitch * scale;
   bottom = std::min(Bottom, bottom);
   const size_t count = (bottom - Top) / pitch;
-  if (damage && !layoutDirty_ && paintedScale_ == scale && visible_.size() == count)
+  if (damage && !layoutDirty_ && paintedScale_ == scale && paintedCaret_ == showCaret && visible_.size() == count)
     return;
   const auto begin = selectionStart(), end = begin + selectionSize();
   const size_t selected = current().index;
@@ -442,7 +442,7 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom) {
     size_t caret = std::string::npos;
     if (hasLine) {
       text = std::string_view(text_).substr(line.start, line.end - line.start);
-      if (line.index == selected)
+      if (showCaret && line.index == selected)
         caret = cursor_ - line.start;
     }
     size_t hlBegin = 0, hlEnd = 0;
@@ -512,6 +512,7 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom) {
       hasLine = false;
   }
   paintedScale_ = scale;
+  paintedCaret_ = showCaret;
   layoutDirty_ = false;
 }
 }

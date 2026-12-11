@@ -1225,7 +1225,7 @@ void System::key(int k) {
       return;
     if (page_ == Page::Text && editor_.modified) {
       choose("Save changes?", path_.empty() ? label("Untitled") : path_,
-             {"Save and close", "Keep editing", "Discard"}, 1, [this](int action) {
+             {"Save & close", "Keep editing", "Discard"}, 1, [this](int action) {
                if (action == 0)
                  saveFile(true);
                if (action == 2)
@@ -1685,7 +1685,8 @@ void System::paint(bool force) {
         listPaint();
         break;
       }
-      editor_.paint(canvas_, reuse ? &changedRows_ : nullptr, bar.top());
+      editor_.paint(canvas_, reuse ? &changedRows_ : nullptr, editorPage ? bar.top() : ImeBar::IdleTop,
+                    editorPage);
       if (editor_.marking()) {
         hint = label("Mark set: move to select");
       } else {
@@ -1786,7 +1787,7 @@ void System::paint(bool force) {
       break;
     case Page::Lexicon:
       if (readingDefinition_) {
-        definition_.paint(canvas_);
+        definition_.paint(canvas_, nullptr, ImeBar::IdleTop, false);
         hint = "Arrows/Page Up/Page Down to read   /   Esc back";
       } else {
         listPaint();

@@ -146,7 +146,7 @@ inline std::string localized(std::string_view text, bool chinese) {
       {"Mark set: move to select", "已标记起点，移动光标选择文字"},
       {"Document is full", "文档已达容量上限"},
       {"Save changes?", "保存文稿更改？"},
-      {"Save and close", "保存并退出"},
+      {"Save & close", "保存并退出"},
       {"Keep editing", "继续编辑"},
       {"Discard", "放弃更改"},
       {"New file name", "新文件名"},

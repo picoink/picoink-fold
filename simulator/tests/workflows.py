@@ -88,7 +88,7 @@ class Workflow(unittest.TestCase):
         self.cmd("text", text="会议𬺓")
         state = self.key("escape")
         self.assertEqual((state["actions"], state["focus"]),
-                         (["Save and close", "Keep editing", "Discard"], 0))
+                         (["Save & close", "Keep editing", "Discard"], 0))
         for word in ("s", "d", "YES"):
             self.cmd("text", text=word)
             self.cmd("serial", text=word)
