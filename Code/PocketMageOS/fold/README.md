@@ -27,7 +27,7 @@ idf.py -B build-v7-fast -D SDKCONFIG="$PWD/build-v7-fast/sdkconfig" \
 python tools/flash_panel.py --panel ED078KC1 --build build-v7-078 --port PORT
 ```
 
-从仓库根目录运行 `python3 simulator/run.py --panel ED078KC1` 或 `python3 simulator/run.py --panel ED060KD1`。两种窗口都可用 F12 保存原生分辨率的截图。
+从仓库根目录运行 `python3 simulator/run.py --panel ED078KC1` 或 `python3 simulator/run.py --panel ED060KD1`。两种窗口都可用 F12 保存原生分辨率的截图。镜像校验值、双平台回归与新屏真机数据见[双屏验收记录](DUAL_PANEL_ACCEPTANCE.md)。
 
 ## Run the simulator
 
