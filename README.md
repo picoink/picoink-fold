@@ -1,6 +1,6 @@
 # PocketMage Fold
 
-The Fold target uses a single 1448 × 1072 ED060KD1 e-paper display and USB serial keyboard input. Run the desktop simulator with `python3 simulator/run.py` after installing its dependencies. See the [Fold simulator, ELF apps and firmware guide](Code/PocketMageOS/fold/README.md).
+Fold supports USB serial keyboard input and two EPDiy V7 panels. Run the desktop simulator with `python3 simulator/run.py --panel ED078KC1` for the 1872 × 1404 panel or `--panel ED060KD1` for the 1448 × 1072 panel. See the [Fold simulator, ELF apps and firmware guide](Code/PocketMageOS/fold/README.md).
 
 ## Original PocketMage PDA
 

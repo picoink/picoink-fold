@@ -39,9 +39,8 @@ EpdLcdDrawStats epd_lcd_last_draw_stats(void) {
 
 __attribute__((optimize("O3"))) static bool IRAM_ATTR
 retrieve_line_isr(RenderContext_t* ctx, uint8_t* buf) {
-    if (ctx->lines_consumed >= ctx->lines_total) {
+    if (epd_lcd_emit_padding(ctx->lines_consumed, ctx->display_height, buf, ctx->display_width / 4))
         return false;
-    }
     int thread = ctx->line_threads[ctx->lines_consumed];
     assert(thread < NUM_RENDER_THREADS);
 
@@ -55,9 +54,6 @@ retrieve_line_isr(RenderContext_t* ctx, uint8_t* buf) {
         memset(buf, 0x00, ctx->display_width / 4);
     }
 
-    if (ctx->lines_consumed >= ctx->display_height) {
-        memset(buf, 0x00, ctx->display_width / 4);
-    }
     ctx->lines_consumed += 1;
     return awoken;
 }
@@ -90,6 +86,7 @@ static void IRAM_ATTR record_frame_end(RenderContext_t* ctx) {
 }
 
 void lcd_do_update(RenderContext_t* ctx) {
+    ctx->lines_total = ctx->display_height;
     draw_stats = (EpdLcdDrawStats){ 0 };
     epd_set_mode(1);
 
@@ -115,7 +112,7 @@ void lcd_do_update(RenderContext_t* ctx) {
         if (lines > draw_stats.longest_dma_lines) draw_stats.longest_dma_lines = lines;
         bool late = trace.segments && trace.vsync_rows != lines;
         if (late) ++draw_stats.reconciled_frames;
-        if (trace.sequence_errors || (trace.segments && lines != ctx->display_height)) {
+        if (trace.sequence_errors || (trace.segments && lines != epd_lcd_transfer_rows(ctx->display_height))) {
             ++draw_stats.transport_errors;
             ctx->error |= EPD_DRAW_DMA_INCOMPLETE;
         }
@@ -289,7 +286,10 @@ lcd_calculate_frame(RenderContext_t* ctx, int thread_id) {
         ctx->lut_lookup_func(lp, buf, ctx->conversion_lut, ctx->display_width);
 
         // apply the line mask
-        epd_apply_line_mask_VE(buf, ctx->line_mask, ctx->display_width / 4);
+        int bytes = ctx->display_width / 4;
+        epd_apply_line_mask_VE(buf, ctx->line_mask, bytes);
+        for (int i = bytes & ~15; i < bytes; ++i)
+            buf[i] &= ctx->line_mask[i];
 
         lq_commit(lq);
     }

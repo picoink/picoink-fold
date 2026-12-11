@@ -73,17 +73,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sd-root", type=Path, default=HERE / "storage")
     parser.add_argument("--output", type=Path, default=HERE / "results")
+    parser.add_argument("--panel", choices=("ED060KD1", "ED078KC1"), default="ED060KD1")
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--scenario", type=Path)
     args = parser.parse_args()
+    build = BUILD if args.panel == "ED060KD1" else BUILD.with_name(".build-" + args.panel)
     if not args.binary:
-        subprocess.run(["cmake", "-S", HERE, "-B", BUILD, "-G", "Ninja"], check=True, stdout=sys.stderr)
-        subprocess.run(["cmake", "--build", BUILD], check=True, stdout=sys.stderr)
+        subprocess.run(["cmake", "-S", HERE, "-B", build, "-G", "Ninja", "-DFOLD_PANEL=" + args.panel], check=True, stdout=sys.stderr)
+        subprocess.run(["cmake", "--build", build], check=True, stdout=sys.stderr)
     if args.build_only:
         return
-    binary = (args.binary or BUILD / "fold_simulator").resolve()
+    binary = (args.binary or build / "fold_simulator").resolve()
     root, output = args.sd_root.resolve(), args.output.resolve()
     if args.scenario:
         scenario(binary, root, output, args.scenario)

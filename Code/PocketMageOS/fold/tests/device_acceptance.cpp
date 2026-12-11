@@ -142,7 +142,24 @@ void deviceAcceptance(fold::Module& module) {
       files.read(path, value);
       return value;
     };
-    draw("Welcome full A2");
+    {
+      Canvas chart;
+      chart.rect(0, 0, Width, 1);
+      chart.rect(0, Height - 1, Width, 1);
+      chart.rect(0, 0, 1, Height);
+      chart.rect(Width - 1, 0, 1, Height);
+      chart.text(16, 65, "1 左上", 2);
+      chart.text(Width - 180, 65, "2 右上", 2);
+      chart.text(16, Height - 26, "3 左下", 2);
+      chart.text(Width - 180, Height - 26, "4 右下", 2);
+      chart.text(Width / 2 - 180, Height / 2, FOLD_PANEL_NAME, 3);
+      chart.rect(Width / 2 - 150, Height / 2 + 40, 300, 70);
+      chart.text(Width / 2 - 130, Height / 2 + 94, "中文 Aa", 2, false);
+      verify(fold_panel_update(chart.data(), nullptr, true, esp_timer_get_time()), "Four corners and bottom edge");
+      ESP_LOGI("acceptance", "Optical chart on panel");
+      vTaskDelay(pdMS_TO_TICKS(10000));
+    }
+    draw("Welcome full refresh");
     {
       time_t now = time(nullptr);
       struct tm date {};
@@ -186,7 +203,7 @@ void deviceAcceptance(fold::Module& module) {
            "Exit button durably saves modified named document");
     send("tasks\rnnihao");
     draw("Task form and candidate bar");
-    verify(glyphsMatch(os.screen(), "你好", 970, 2), "48 px task candidate glyphs");
+    verify(glyphsMatch(os.screen(), "你好", Height - 102, 2), "48 px task candidate glyphs");
     verify(!os.ime().candidates().empty() && os.ime().candidates().front() == "你好",
            "UART decoder to candidates");
     send(" ");
@@ -230,23 +247,23 @@ void deviceAcceptance(fold::Module& module) {
     verify(glyphsMatch(os.screen(), modeTag, Height - 22, PM_FONT_UI32,
                        Width - 56 - Canvas::measure(modeTag, PM_FONT_UI32)),
            "32 px input-mode toolbar under active candidates");
-    verify(glyphsMatch(os.screen(), "重庆", 967, 3), "72 px editor candidate glyphs");
+    verify(glyphsMatch(os.screen(), "重庆", Height - 105, 3), "72 px editor candidate glyphs");
     send("\x1b");
     send("zhonghuarenmingongheguo");
     draw("Two rows of sentence candidates");
     const auto& longWords = os.ime().candidates();
     verify(longWords.size() >= 5 && longWords[0] == "中华人民共和国" &&
-               glyphsMatch(os.screen(), longWords[0], 908, 2) &&
-               glyphsMatch(os.screen(), longWords[2], 970, 2),
+               glyphsMatch(os.screen(), longWords[0], Height - (Width == 1872 ? 191 : 164), Width == 1872 ? 3 : 2) &&
+               glyphsMatch(os.screen(), longWords[2], Height - (Width == 1872 ? 105 : 102), Width == 1872 ? 3 : 2),
            "Complete seven-character choices on both rows");
-    verify(numberMatches(os.screen(), 1, 36, 872) && numberMatches(os.screen(), 3, 36, 934),
+    verify(numberMatches(os.screen(), 1, 36, Height - (Width == 1872 ? 236 : 200)) && numberMatches(os.screen(), 3, 36, Height - (Width == 1872 ? 150 : 138)),
            "Two-row numbers continue with a plain three below the default one");
     send("\x1b");
     send("shi=");
     draw("Second candidate page");
-    verify(os.ime().first() == 5 && glyphsMatch(os.screen(), os.ime().candidates()[5], 967, 3),
+    verify(os.ime().first() == 5 && glyphsMatch(os.screen(), os.ime().candidates()[5], Height - 105, 3),
            "Second-page default matches visible 72 px glyph");
-    verify(numberMatches(os.screen(), 1, 36, 922), "Next page restarts at reversed 32 px one");
+    verify(numberMatches(os.screen(), 1, 36, Height - 150), "Next page restarts at reversed 32 px one");
     send("\x1b");
     draw("Dismiss candidate bar and restore editor");
     verify(std::equal(beforeIme.begin(), beforeIme.end(), os.screen().data() + 132 * Stride),
@@ -254,7 +271,7 @@ void deviceAcceptance(fold::Module& module) {
     send("h");
     draw("Single-initial candidate bar");
     const auto& singles = os.ime().candidates();
-    verify(singles.size() >= 5 && singles[1] == "好" && glyphsMatch(os.screen(), singles[0], 967, 3),
+    verify(singles.size() >= 5 && singles[1] == "好" && glyphsMatch(os.screen(), singles[0], Height - 105, 3),
            "Single h offers Chinese characters");
     send("h");
     draw("Double-initial candidate bar");
@@ -262,7 +279,7 @@ void deviceAcceptance(fold::Module& module) {
            "hh offers hen hao on the first page");
     bool numbered = true;
     for (int i = 0; i < 5; ++i)
-      numbered &= numberMatches(os.screen(), i + 1, 36 + 280 * i, 922);
+      numbered &= numberMatches(os.screen(), i + 1, 36 + ((Width - 72 + 24) / 5) * i, Height - 150);
     verify(numbered, "Five 32 px numbers with only the default choice reversed");
     verify(std::equal(beforeIme.begin() + (ImeBar::StatusTop - 132) * Stride, beforeIme.end(),
                       os.screen().data() + ImeBar::StatusTop * Stride) &&
@@ -385,6 +402,15 @@ void deviceAcceptance(fold::Module& module) {
                fold_panel_update(os.screen().data(), nullptr, true, esp_timer_get_time()),
            "Near-limit document, candidates and display");
     heapSample("long-document");
+    verify(radioScan(), "Start Wi-Fi with long document and candidate bar");
+    RadioUpdate scan;
+    auto timeout = radioMillis() + 12000;
+    do {
+      vTaskDelay(pdMS_TO_TICKS(25));
+      scan = radioPoll();
+    } while (scan.type == RadioEvent::None && radioMillis() < timeout);
+    verify(scan.type == RadioEvent::Scan, "Wi-Fi scan completed while editing");
+    heapSample("long-document-wifi");
   }
   {
     setPreference("textScale", "2");

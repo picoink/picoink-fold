@@ -88,6 +88,18 @@ bool update(bool full, std::initializer_list<FoldScanResult> results,
 int main() {
   EpdLcdFrameTrace tail{};
   tail.segments = 2;
+  CHECK(epd_lcd_transfer_rows(1072) == 1072 && epd_lcd_transfer_rows(1404) == 1408);
+  std::array<uint8_t, 468> line;
+  for (unsigned y : {0u, 1403u, 1404u, 1405u, 1406u, 1407u}) {
+    line.fill(0xff);
+    CHECK(epd_lcd_emit_padding(y, 1404, line.data(), line.size()) == (y >= 1404));
+    CHECK(std::all_of(line.begin(), line.end(), [y](uint8_t v) { return v == (y < 1404 ? 255 : 0); }));
+  }
+  tail.descriptor_rows = 1408;
+  tail.final_rows = 1404;
+  CHECK(epd_lcd_reconcile_tail(tail, 1408, 4).final_rows == 1408);
+  tail.descriptor_rows = 1404;
+  CHECK(epd_lcd_reconcile_tail(tail, 1408, 4).sequence_errors);
   tail.descriptor_rows = 1072;
   tail.final_rows = 1068;
   auto reconciled = epd_lcd_reconcile_tail(tail, 1072, 4);

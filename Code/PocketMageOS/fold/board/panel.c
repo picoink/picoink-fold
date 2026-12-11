@@ -2,10 +2,13 @@
 
 #include "a2_frame.h"
 #include "panel_flash.h"
+#include "fold_panel_config.h"
+#ifndef FOLD_PANEL_ED078KC1
 #ifdef FOLD_A2_PROFILE
 #include FOLD_A2_PROFILE
 #else
 #include "a2_profile.h"
+#endif
 #endif
 #include "epdiy.h"
 #include "esp_check.h"
@@ -21,11 +24,22 @@ typedef struct {
   int quality_count;
   const uint8_t (*quality)[64];
 } FoldProfile;
+#ifdef FOLD_PANEL_ED078KC1
+#include "ed078_profiles.h"
+#define PANEL_FAST_MODE "DU"
+#define PANEL_SCAN_MHZ 11
+static const FoldProfile* profile;
+#else
+#define PANEL_FAST_MODE "A2"
+#define PANEL_SCAN_MHZ 40
 static const FoldProfile fallback = {
     A2_TEMP_LOW, A2_TEMP_HIGH, sizeof a2_lut / 64, sizeof recovery_lut / 64, a2_lut, recovery_lut, 0, NULL};
 static const FoldProfile* profile = &fallback;
+#endif
 #if defined(FOLD_INDOOR_PROFILES) && defined(CONFIG_FOLD_ORIGINAL_V7)
 #include FOLD_INDOOR_PROFILES
+#endif
+#if defined(FOLD_PANEL_ED078KC1) || (defined(FOLD_INDOOR_PROFILES) && defined(CONFIG_FOLD_ORIGINAL_V7))
 static void sample_profile(void) {
   static int64_t next;
   int64_t now = esp_timer_get_time();
@@ -33,15 +47,25 @@ static void sample_profile(void) {
     return;
   int degrees = 0;
   esp_err_t err = epd_v7_read_temperature(&degrees);
+#ifdef FOLD_PANEL_ED078KC1
+  if (err != ESP_OK) {
+    ESP_LOGE("fold", "Cannot select ED078KC1 waveform: %s", esp_err_to_name(err));
+    profile = NULL;
+    return;
+  }
+  // Clamp to the nearest available upstream temperature band at the extremes.
+  profile = degrees < indoor[0].low ? indoor : &indoor[sizeof indoor / sizeof *indoor - 1];
+#else
   profile = &fallback;
+#endif
   if (err == ESP_OK)
     for (size_t i = 0; i < sizeof indoor / sizeof *indoor; ++i)
       if (indoor[i].low <= degrees && degrees < indoor[i].high) {
         profile = &indoor[i];
         break;
       }
-  next = now + (profile == &fallback ? 10000000 : 60000000);
-  ESP_LOGI("fold", "thermistor=%s reading=%d valid=%d profile=[%d,%d) A2=%d INIT=%d",
+  next = now + (err == ESP_OK ? 60000000 : 10000000);
+  ESP_LOGI("fold", "thermistor=%s reading=%d valid=%d profile=[%d,%d) " PANEL_FAST_MODE "=%d reset=%d",
            esp_err_to_name(err), degrees, err == ESP_OK, profile->low, profile->high,
            profile->edit_count, profile->init_count);
 }
@@ -54,12 +78,20 @@ void fold_panel_init(void) {
   fold_scan_guard_init();
 #ifdef CONFIG_FOLD_ORIGINAL_V7
   ESP_LOGI("fold", "Board: original EPDiy V7 (PCA9535/TPS65185)");
+#ifdef FOLD_PANEL_ED078KC1
+  epd_init(&epd_board_v7, &ED078KC1, EPD_LUT_64K);
+  epd_set_vcom(1680);
+  ESP_LOGI("fold", "Panel ED078KC1 1872x1404 16-bit 11MHz VCOM=-1680mV DU/GC16");
+#else
   epd_init(&epd_board_v7, &ED060KD1, EPD_LUT_64K);
+  ESP_LOGI("fold", "Panel ED060KD1 1448x1072 8-bit A2 40MHz");
+#endif
 #else
   epd_init(&epd_board_v7_gpio46, &ED060KD1, EPD_LUT_64K);
 #endif
   frame.width = epd_width();
   frame.height = epd_height();
+  ESP_ERROR_CHECK(frame.width == FOLD_PANEL_WIDTH && frame.height == FOLD_PANEL_HEIGHT ? ESP_OK : ESP_ERR_INVALID_SIZE);
   const size_t pixels = (size_t)frame.width * frame.height;
   frame.shown = heap_caps_calloc(pixels / 8, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   frame.pairs = heap_caps_aligned_alloc(16, pixels / 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -110,9 +142,14 @@ static bool begin(bool full) {
     ready_until = 0;
     return false;
   }
-#ifdef FOLD_INDOOR_PROFILES
+#if defined(FOLD_PANEL_ED078KC1) || defined(FOLD_INDOOR_PROFILES)
   if (!settling)
     sample_profile();
+  if (!profile) {
+    epd_poweroff();
+    ready_until = 0;
+    return false;
+  }
 #endif
 #else
   epd_poweron();
@@ -120,7 +157,7 @@ static bool begin(bool full) {
   fold_scan_guard_enter();
   if (full) {
     epd_lcd_set_split_frame(false);
-    epd_set_lcd_pixel_clock_MHz(10);
+    epd_set_lcd_pixel_clock_MHz(epd_get_display()->bus_speed);
     epd_clear_area_cycles(epd_full_screen(), 1, 12);
   }
   return true;
@@ -148,7 +185,7 @@ static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
   const EpdWaveform waveform = {1, 1, modes, &interval};
   if (!epd_lcd_set_split_frame(true))
     return FOLD_SCAN_FAILED;
-  epd_set_lcd_pixel_clock_MHz(40);
+  epd_set_lcd_pixel_clock_MHz(PANEL_SCAN_MHZ);
   int64_t start = esp_timer_get_time();
   EpdRect screen = epd_full_screen();
   enum EpdDrawError error = epd_draw_base(
@@ -162,17 +199,23 @@ static FoldScanResult scan(const FoldA2Frame* f, FoldA2Pass pass) {
     return FOLD_SCAN_FAILED;
 #endif
   bool verified = s.first_scan_us >= start && !s.transport_errors &&
-                  s.shortest_dma_lines == f->height && s.longest_dma_lines == f->height;
+                  s.shortest_dma_lines == epd_lcd_transfer_rows(f->height) &&
+                  s.longest_dma_lines == epd_lcd_transfer_rows(f->height);
+#ifdef FOLD_PANEL_ED078KC1
+  // DU and GC16 run at this panel's native bus rate, with a variable number of phases.
+  bool timing = s.frames == 1 || (s.shortest_us > 0 && s.last_scan_end_us > s.first_scan_us);
+#else
   bool timing = s.shortest_us >= 11176 && s.longest_us <= 12353;
+#endif
   if (verified && timing && !error && !s.missing_lines && s.frames == phases.phases) {
-    ESP_LOGI("fold", "A2 pass=%d frames=%lu rows=%lu late=%lu first=%lld us end=%lld us", pass,
+    ESP_LOGI("fold", PANEL_FAST_MODE " pass=%d frames=%lu rows=%lu late=%lu first=%lld us end=%lld us", pass,
              (unsigned long)s.frames, (unsigned long)s.shortest_dma_lines,
              (unsigned long)s.reconciled_frames, s.first_scan_us - batch_started,
              s.last_scan_end_us - batch_started);
     return FOLD_SCAN_OK;
   }
   ESP_LOGW("fold",
-           "A2 pass=%d err=%x frames=%lu rows=%lu..%lu missing=%lu late=%lu transport=%lu "
+           PANEL_FAST_MODE " pass=%d err=%x frames=%lu rows=%lu..%lu missing=%lu late=%lu transport=%lu "
            "period=%lu..%lu",
            pass, error, (unsigned long)s.frames, (unsigned long)s.shortest_dma_lines,
            (unsigned long)s.longest_dma_lines, (unsigned long)s.missing_lines,

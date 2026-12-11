@@ -244,7 +244,7 @@ static IRAM_ATTR bool fill_bounce_buffer(uint8_t* buffer) {
             int buffer_offset = i * (lcd.line_bytes + lcd.dummy_bytes) + lcd.dummy_bytes;
             task_awoken |= lcd.line_source_cb(lcd.line_cb_payload, &buffer[buffer_offset]);
         } else {
-            memset(&buffer[i * lcd.line_bytes], 0x00, lcd.line_bytes);
+            memset(&buffer[i * (lcd.line_bytes + lcd.dummy_bytes)], 0, lcd.line_bytes + lcd.dummy_bytes);
         }
     }
     return task_awoken;
@@ -557,7 +557,7 @@ static void assign_lcd_parameters_from_config(
     memcpy(&lcd.config, config, sizeof(LcdEpdConfig_t));
 
     // Make sure the bounce buffers divide the display height evenly.
-    lcd.display_lines = (((display_height + 7) / 8) * 8);
+    lcd.display_lines = epd_lcd_transfer_rows(display_height);
 
     lcd.line_bytes = display_width / 4;
     lcd.lcd_res_h = lcd.line_bytes / (lcd.config.bus_width / 8);

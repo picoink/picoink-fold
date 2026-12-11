@@ -24,7 +24,7 @@ def samples(log):
             if code != lookup[1] or code not in CODES or ready is not None:
                 raise ValueError("Candidate event does not match benchmark case")
             ready, count = int(lookup[2]), int(lookup[3])
-        scan = re.search(r"A2 pass=0 frames=(\d+).*?first=(\d+) us", line)
+        scan = re.search(r"(?:A2|DU) pass=0 frames=(\d+).*?first=(\d+) us", line)
         if ready is not None and scan:
             first = int(scan[2])
             if first < ready:

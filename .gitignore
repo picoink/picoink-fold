@@ -6,6 +6,7 @@ dist/
 _docmd-search/
 
 simulator/.build/
+simulator/.build-*/
 simulator/results/
 simulator/storage/
 Code/PocketMageOS/fold/build/

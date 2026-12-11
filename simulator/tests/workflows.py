@@ -14,6 +14,8 @@ sys.path.insert(0, str(HERE))
 from run import Client, scenario
 
 BINARY = Path(sys.argv.pop(1)).resolve()
+PANEL = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1] in ("ED078KC1", "ED060KD1") else "ED060KD1"
+EXPECTED_SIZE = {"ED078KC1": (1872, 1404), "ED060KD1": (1448, 1072)}[PANEL]
 SDK = HERE.parent / "Code/PocketMageOS/lib/PocketMage_SDK/fold"
 
 
@@ -49,7 +51,7 @@ class Workflow(unittest.TestCase):
     def snap(self, name):
         self.cmd("screenshot", path=name)
         image = (self.root / "results" / name).read_bytes()
-        self.assertEqual(struct.unpack(">II", image[16:24]), (1448, 1072))
+        self.assertEqual(struct.unpack(">II", image[16:24]), EXPECTED_SIZE)
         return image
 
     def test_storage_and_input(self):
@@ -532,8 +534,8 @@ class Workflow(unittest.TestCase):
     def test_bom_invalid_and_wrap(self):
         directory = self.root / "flash"
         note = directory / "原文.txt"
-        # At the default 48 px size, 28 full-width glyphs fit on the first visual line.
-        line = "汉" * 28
+        # Fill the first row, then wrap immediately before the supplementary glyph.
+        line = "汉" * ((EXPECTED_SIZE[0] - 72) // 48)
         note.write_bytes(("\ufeff" + line + "𬺓文\n中").encode())
         self.enter("/原文.txt")
         self.key("down")
@@ -790,7 +792,7 @@ class Workflow(unittest.TestCase):
         events=self.root/"flash/sys/events.txt"
         events.write_text("".join(f"事件 {i}|{date}|09:00|60|NO|\n" for i in range(24)))
         self.enter("cal")
-        self.assertEqual(self.key("pagedown")["selected"],3)
+        self.assertEqual(self.key("pagedown")["selected"], (EXPECTED_SIZE[1] - 110 - 660) // 80)
         self.assertEqual(self.key("pageup")["selected"],0)
 
     def test_module(self):

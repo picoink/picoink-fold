@@ -29,7 +29,7 @@ def observations(log):
             frames.append(frame)
         if m := re.search(r"burst: frame_upto=(\d+)", line):
             frame["upto"] = int(m[1])
-        if m := re.search(r"A2 pass=0 frames=\d+ .*?first=(\d+) us end=(\d+) us", line):
+        if m := re.search(r"(?:A2|DU) pass=0 frames=\d+ .*?first=(\d+) us end=(\d+) us", line):
             frame["first"] = frame["origin"] + int(m[1])
             frame["end"] = frame["origin"] + int(m[2])
     if set(events) != set(range(1,201)):

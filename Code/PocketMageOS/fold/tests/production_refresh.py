@@ -1,6 +1,6 @@
 """Exercise the unmodified V7 firmware through its USB keyboard and scan log.
 
-Start with onboarding complete, PIN lock off and the current document saved. Match --text-size to the device.
+Start with onboarding complete, PIN lock off and the current document saved.
 This test reboots the board, writes an untitled Markdown sample, then discards it.
 """
 import argparse
@@ -12,10 +12,12 @@ import uuid
 import serial
 
 
-def check(port, log, text_size=48, mixed_document=False):
+def check(port, log, text_size=None, mixed_document=False, panel="ED060KD1"):
+    mode, rows, pixels = ("DU", 1408, 1872 * 1404) if panel == "ED078KC1" else ("A2", 1072, 1448 * 1072)
     started = time.monotonic()
     current_page = None
     full_scans = 0
+    boots = 0
     cleanups = 0
     entry_scans = 0
     expect_entry = False
@@ -39,13 +41,13 @@ def check(port, log, text_size=48, mixed_document=False):
             if line:
                 record(line)
             if any(tag in line for tag in ('Panel unverified', ' err=', 'Guru Meditation',
-                                           'abort() was called', 'A2 pass=2 ', 'A2 pass=3 ')):
+                                           'abort() was called', f'{mode} pass=2 ', f'{mode} pass=3 ')):
                 raise RuntimeError(line)
             if match := re.search(r'fold: Page ([^,]+),', line):
                 current_page = match[1]
-            if 'A2 pass=1 ' in line:
+            if f'{mode} pass=1 ' in line:
                 full_scans += 1
-                if full_scans > 1:
+                if full_scans > boots:
                     raise RuntimeError('Unexpected second full initialization')
             if 'full cleanup transitions=' in line:
                 cleanups += 1
@@ -55,7 +57,7 @@ def check(port, log, text_size=48, mixed_document=False):
                 if not expect_entry or entry_pending or 'mode=GC16' not in line:
                     raise RuntimeError('Unexpected app-entry cleanup: ' + line)
                 entry_pending = True
-            if 'A2 pass=4 ' in line:
+            if f'{mode} pass=4 ' in line:
                 if entry_pending:
                     entry_pending = False
                     entry_scans += 1
@@ -78,7 +80,7 @@ def check(port, log, text_size=48, mixed_document=False):
         def edit(keys):
             sent = time.monotonic()
             uart.write(keys)
-            until(r'A2 pass=0 frames=\d+ rows=1072 ')
+            until(rf'{mode} pass=0 frames=\d+ rows={rows} ')
             return sent
 
         def enter_app(command, page):
@@ -87,17 +89,27 @@ def check(port, log, text_size=48, mixed_document=False):
             expect_entry = True
             uart.write((command + "\r").encode())
             until("Page " + page + ",")
-            until(r'A2 pass=4 frames=\d+ rows=1072 ')
+            until(rf'{mode} pass=4 frames=\d+ rows={rows} ')
             if entry_scans != before + 1:
                 raise RuntimeError(f'Missing verified cleanup entering {page}')
             expect_entry = False
 
-        uart.rts = True
-        time.sleep(.12)
-        uart.rts = False
-        until(r'Board: original EPDiy V7')
-        until(f'Page Home, writing size {text_size} px')
-        until(r'A2 pass=1 frames=\d+ rows=1072 ')
+        def boot():
+            nonlocal boots
+            boots += 1
+            uart.rts = True
+            time.sleep(.12)
+            uart.rts = False
+            until(r'Board: original EPDiy V7')
+            until(f'Panel {panel} ')
+            home = until(r'Page Home, writing size (?:24|48|72) px')
+            size = int(re.search(r'writing size (\d+)', home)[1])
+            if text_size and text_size != size:
+                raise RuntimeError(f'Expected {text_size} px, device uses {size} px')
+            until(rf'{mode} pass=1 frames=\d+ rows={rows} ')
+            return size
+
+        size = boot()
         enter_app("txt", "TXT")
         baseline = time.monotonic()
         # Probe the saved input mode using two Esc presses. With composition,
@@ -123,7 +135,11 @@ def check(port, log, text_size=48, mixed_document=False):
             edit(b'\x07')
         record('TEST hh opened, paged and cancelled; original input mode restored')
         body = '会议记录重庆阅读编辑简体中文标点和清晰笔画'
-        sample = '# 会议记录\r' + '\r'.join([body] * 14)
+        # Fill each visible row regardless of panel width or saved writing size.
+        width, height = (1872, 1404) if panel == 'ED078KC1' else (1448, 1072)
+        columns = (width - 72) // size
+        line = (body * (1 + columns // len(body)))[:columns]
+        sample = '# 会议记录\r' + '\r'.join([line] * (height // size))
         edit(sample.encode())
         observe(time.monotonic() + 1)
 
@@ -148,22 +164,22 @@ def check(port, log, text_size=48, mixed_document=False):
             observe(last_key + .8)
         record('TEST input continued beyond initial cooldown')
         permit_cleanup = True
-        until(r'full cleanup transitions=4656768 mode=GC16 phases=\d+', timeout=4)
+        until(rf'full cleanup transitions={pixels * 3} mode=GC16 phases=\d+', timeout=4)
         idle = time.monotonic() - last_key
         if not 2.9 <= idle <= 3.5:
             raise RuntimeError(f'Unexpected idle interval: {idle:.3f}s')
         record(f'TEST automatic cleanup after {idle:.3f}s idle; sending text during GC16')
         uart.write('验'.encode())
-        until(r'A2 pass=4 frames=\d+ rows=1072 ')
+        until(rf'{mode} pass=4 frames=\d+ rows={rows} ')
         permit_cleanup = False
         after = time.monotonic()
-        until(r'A2 pass=0 frames=\d+ rows=1072 ')
+        until(rf'{mode} pass=0 frames=\d+ rows={rows} ')
         observe(after + 65)
         record('TEST next edit displayed; 65s without repeated cleanup')
         edit(b'\x1b')
         uart.write(b'\x1b[D\r')  # Wrap from Save and close to Discard.
         until(r'Page Home,')
-        until(r'A2 pass=0 ')
+        until(rf'{mode} pass=0 ')
         observe(time.monotonic() + 3.5)
         for command, page in (("file", "FileWiz"), ("settings", "Settings"), ("tasks", "Tasks"),
                               ("cal", "Calendar"), ("journal", "Journal"), ("dict", "Lexicon"),
@@ -173,7 +189,7 @@ def check(port, log, text_size=48, mixed_document=False):
                 edit(b'\x1b')  # Dismiss the lookup prompt.
             uart.write(b'\x1b')
             until(r'Page Home,')
-            until(r'A2 pass=0 ')
+            until(rf'{mode} pass=0 ')
         observe(time.monotonic() + 1)
         if mixed_document:
             # A unique visible file lets the owner reopen the verified sample.
@@ -197,11 +213,12 @@ def check(port, log, text_size=48, mixed_document=False):
             edit(b'\t')    # move to Save
             uart.write(b'\r')
             until(r'Page Home,')
-            until(r'A2 pass=0 ')
+            until(rf'{mode} pass=0 ')
+            boot()
             enter_app(path, "TXT")
             uart.write(b'\x1b')
             until(r'Page Home,')
-            until(r'A2 pass=0 ')
+            until(rf'{mode} pass=0 ')
             enter_app("term", "Terminal")
             expected = "怎么样怎么样怎么呀西安"
             test = f'brew if(readFile("{path}")=="{expected}"){{inkBackground(0);updateInk();}}'
@@ -213,7 +230,7 @@ def check(port, log, text_size=48, mixed_document=False):
                 raise RuntimeError('Production document did not match expected UTF-8 bytes')
             uart.write(b'\x1b')
             until(r'Page Home,')
-            until(r'A2 pass=0 ')
+            until(rf'{mode} pass=0 ')
             record(f'TEST saved, reopened and verified {path} = {expected}')
         record(f'PASS initial_full={full_scans} app_entry={entry_scans} automatic_full={cleanups} page=Home')
 
@@ -221,9 +238,10 @@ def check(port, log, text_size=48, mixed_document=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('port')
-    parser.add_argument('--text-size', type=int, choices=(48, 72), default=48)
+    parser.add_argument('--text-size', type=int, choices=(24, 48, 72))
+    parser.add_argument('--panel', choices=('ED060KD1', 'ED078KC1'), default='ED060KD1')
     parser.add_argument('--mixed-document', action='store_true', help='save and verify a unique mixed-Pinyin Markdown document')
     parser.add_argument('--log', type=Path, required=True)
     args = parser.parse_args()
     with args.log.open('x', encoding='utf-8') as output:
-        check(args.port, output, args.text_size, args.mixed_document)
+        check(args.port, output, args.text_size, args.mixed_document, args.panel)

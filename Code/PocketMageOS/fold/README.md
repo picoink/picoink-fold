@@ -1,8 +1,33 @@
 # PocketMage Fold
 
-The ESP32-S3 firmware and SDL2 simulator share the Home screen, built-in app pages, keyboard dispatcher, file formats, app installer and 1448 × 1072 monochrome framebuffer. Keyboard input, prompts, selection and text editing appear on the ED060KD1. The USB connector supplies UART0 input at 115200 baud, 8N1. The desktop runtime uses a native module compiled from the same Fold app source as the device ELF.
+The ESP32-S3 firmware and SDL2 simulator share the Home screen, built-in app pages, keyboard dispatcher, file formats, app installer and a native-resolution monochrome framebuffer. The build selects one panel for the SDK, applications and display driver. The USB connector supplies UART0 input at 115200 baud, 8N1. The desktop runtime uses a native module compiled from the same Fold app source as the device ELF.
 
 Mac 用户可以使用原生 USB 键盘窗口操作真机，包括 Shift 扩选、标记起点、跨文稿剪切粘贴与撤销。[Fold Keyboard 使用说明及快捷键](EDITING.md)
+
+## EPDiy V7 双屏型构建
+
+| 固件型号 | 固定横屏 | V7 接口与刷新 |
+| --- | --- | --- |
+| ED078KC1 | 1872 × 1404 | 40 针 16 位，11 MHz。本文设备标签 VCOM 为 −1.68 V。输入用 DU，应用切换和达到残影阈值后的清理用 GC16。 |
+| ED060KD1 | 1448 × 1072 | 8 位，沿用六寸屏 A2 差分刷新和对应温区波形。 |
+
+使用 ESP-IDF 5.5.4，在本目录分别构建。两个构建会各自编译并打包 Xtensa 应用示例。六寸室内多温区版本需先按下方说明生成 `indoor.h`。新屏使用仓库内 ED078KC1 描述符指定的 ED047TC2 波形，按温度选择已收录的 DU 和 GC16 相位。
+
+```sh
+idf.py -B build-v7-078 -D SDKCONFIG="$PWD/build-v7-078/sdkconfig" \
+    -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v7' -D FOLD_PANEL=ED078KC1 build
+idf.py -B build-v7-fast -D SDKCONFIG="$PWD/build-v7-fast/sdkconfig" \
+    -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.v7' -D FOLD_PANEL=ED060KD1 \
+    -D FOLD_INDOOR_PROFILES="$PWD/build-v7-fast/indoor.h" build
+```
+
+对应镜像为 `build-v7-078/FOLD_ED078KC1.bin` 和 `build-v7-fast/FOLD_ED060KD1.bin`。已装有 Fold 分区表的 V7，断开 Fold Keyboard 后，可在 IDF 的 Python 环境运行下列命令。工具核对所选型号与镜像内的应用描述、比对板上的分区表、写入应用分区，并在回读校验后重启。更换屏幕后，首次上电时请让板子直接进入下载模式，以免旧固件驱动新面板。
+
+```sh
+python tools/flash_panel.py --panel ED078KC1 --build build-v7-078 --port PORT
+```
+
+从仓库根目录运行 `python3 simulator/run.py --panel ED078KC1` 或 `python3 simulator/run.py --panel ED060KD1`。两种窗口都可用 F12 保存原生分辨率的截图。
 
 ## Run the simulator
 
@@ -143,7 +168,7 @@ idf.py -B build-v7 -D SDKCONFIG="$PWD/build-v7/sdkconfig" \
 idf.py -B build-v7 -p PORT flash
 ```
 
-Both boards use 16 MiB flash, 8 MiB octal PSRAM at 80 MHz, a 64-byte cache line and the ED060KD1C2 A2 profile. UART0 decodes UTF-8 incrementally across reads. Existing IDF configurations must select FatFs UTF-8 API encoding and heap-based long filenames in menuconfig. Disable software flow control to receive Ctrl-S in a serial terminal. Use Ctrl-R for a full refresh. The GPIO46 board also has a GPIO19 ladder for left/right navigation and center-key refresh. The original V7 checks the power-good and fault registers before driving the panel and after each scan. A failed check powers down the panel and leaves the document available for a manual redraw.
+The V7 configurations use 16 MiB flash, 8 MiB octal PSRAM at 80 MHz and a 64-byte cache line. The six-inch build uses the ED060KD1C2 A2 profile. UART0 decodes UTF-8 incrementally across reads. Existing IDF configurations must select FatFs UTF-8 API encoding and heap-based long filenames in menuconfig. Disable software flow control to receive Ctrl-S in a serial terminal. Use Ctrl-R for a full refresh. The GPIO46 board also has a GPIO19 ladder for left/right navigation and center-key refresh. The original V7 checks the power-good and fault registers before driving the panel and after each scan. A failed check powers down the panel and leaves the document available for a manual redraw.
 
 `partitions.csv` places the 6 MiB factory app at 0x10000, the wear-levelled FAT volume at 0x610000 and the 64 KiB coredump at 0xff0000. A blank volume is formatted on first boot. To prepopulate an image, put the device package under `apps/` in a seed directory and rebuild.
 

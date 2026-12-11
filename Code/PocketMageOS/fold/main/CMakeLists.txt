@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../ui/sources.cmake")
+include("${fold_sdk}/tools/panel.cmake")
 fold_embed(fold_han24 "${fold_sdk}/assets/han24.bin" han_asset)
 fold_embed(fold_writing72 "${fold_sdk}/assets/writing72.bin" writing_asset)
 fold_embed(fold_small "${fold_sdk}/assets/small.bin" small_asset)
@@ -13,12 +14,26 @@ idf_component_register(SRCS ${han_asset} ${writing_asset} ${small_asset} "${fold
     ${fold_sources} "${fold_sdk}/src/display.cpp" "${fold_sdk}/src/input.cpp" "${fold_sdk}/src/store.cpp"
     INCLUDE_DIRS "." "../board" ${fold_includes} "${fold_sdk}/third_party/font"
     REQUIRES pthread esp_wifi esp_event esp_netif epdiy elf_loader esp_driver_uart esp_adc fatfs nvs_flash esp_timer mbedtls esp_partition)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ${fold_defines})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ${fold_defines} ${fold_panel_define})
 if(FOLD_DEVICE_ACCEPTANCE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE FOLD_DEVICE_ACCEPTANCE=1)
 endif()
 set_source_files_properties("${fold_wrench}/wrench.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 fold_check_assets(${COMPONENT_LIB} "${PYTHON}")
+
+if(FOLD_PANEL STREQUAL "ED078KC1" AND NOT CMAKE_SCRIPT_MODE_FILE)
+    set(profile_source "${CMAKE_CURRENT_LIST_DIR}/../components/epdiy/src/waveforms/epdiy_ED047TC2.h")
+    set(generator "${CMAKE_CURRENT_LIST_DIR}/../tools/ed078_profiles.py")
+    set(ed078_profile "${CMAKE_CURRENT_BINARY_DIR}/ed078_profiles.h")
+    add_custom_command(OUTPUT "${ed078_profile}"
+        COMMAND "${PYTHON}" "${generator}" "${profile_source}" "${ed078_profile}"
+        DEPENDS "${generator}" "${profile_source}" VERBATIM)
+    set_property(SOURCE "../board/panel.c" APPEND PROPERTY OBJECT_DEPENDS "${ed078_profile}")
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    if(NOT CONFIG_FOLD_ORIGINAL_V7 OR FOLD_A2_PROFILE OR FOLD_INDOOR_PROFILES)
+        message(FATAL_ERROR "ED078KC1 requires original V7 and its own built-in waveform. Use a separate build directory.")
+    endif()
+endif()
 
 set(FOLD_A2_PROFILE "" CACHE FILEPATH "Optional ED060KD1C2 A2 header generated for another temperature range")
 if(FOLD_A2_PROFILE AND NOT CMAKE_SCRIPT_MODE_FILE)

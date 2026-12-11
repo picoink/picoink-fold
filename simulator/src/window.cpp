@@ -56,7 +56,7 @@ static int logicalKey(SDL_Keysym key) {
 void window(System &os, const fs::path &out) {
   if (SDL_Init(SDL_INIT_VIDEO) < 0)
     throw std::runtime_error(SDL_GetError());
-  auto *w = SDL_CreateWindow("PocketMage Fold", SDL_WINDOWPOS_CENTERED,
+  auto *w = SDL_CreateWindow("PocketMage Fold · " FOLD_PANEL_NAME, SDL_WINDOWPOS_CENTERED,
                              SDL_WINDOWPOS_CENTERED, Width / 2, Height / 2,
                              SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE);
   auto *renderer = w ? SDL_CreateRenderer(w, -1, 0) : nullptr;

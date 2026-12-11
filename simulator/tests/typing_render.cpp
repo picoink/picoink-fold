@@ -12,6 +12,10 @@ using namespace fold;
 namespace fs = std::filesystem;
 static void packedGlyphs() {
   fold::Canvas c;
+  c.rect(Width - 1, Height - 1, 4, 4);
+  if (c.data()[Stride * Height - 1] != 1 || std::count(c.data(), c.data() + Stride * Height, 1) != 1)
+    throw std::runtime_error("Last visible pixel is missing or wraps across the edge");
+  c.clear();
   c.text(-7, 55, "阅", 2);
   c.text(99, 120, "𬺓", 3);
   c.rect(190, 112, 135, 90);
@@ -20,8 +24,10 @@ static void packedGlyphs() {
   c.text(517, 102, "日期 08:39", PM_FONT_UI32);
   c.text(773, 202, "周五W", 1);
   uint64_t hash = 14695981039346656037ull;
-  for (int i = 0; i < fold::Height * fold::Stride; ++i)
-    hash = (hash ^ c.data()[i]) * 1099511628211ull;
+  // The golden raster covers the same 1448 x 1072 viewport on both displays.
+  for (int y = 0; y < 1072; ++y)
+    for (int x = 0; x < 1448 / 8; ++x)
+      hash = (hash ^ c.data()[y * Stride + x]) * 1099511628211ull;
   if (hash != 0x6d545cc6b5d5b6c4ull)
     throw std::runtime_error("Scaled glyphs differ from reference raster");
 }

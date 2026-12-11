@@ -1652,13 +1652,13 @@ void System::paint(bool force) {
     paintedMinute_ = minute;
   }
   std::string hint = "Arrows to navigate   /   Enter to select   /   Esc for Home";
-  const int commandY = std::min(910, bar.top() - 14);
+  const int commandY = std::min(Height - 162, bar.top() - 14);
   switch (page_) {
     case Page::Home: {
       int pitch = (Width - 112) / HomeColumns;
       for (int i = 0; i < HomeCount + 4; ++i) {
-        int x = 56 + i % HomeColumns * pitch, y = 154 + (i / HomeColumns) * 186;
-        if (commandY < 910 && y + 162 > commandY - 30) continue;
+        int x = 56 + i % HomeColumns * pitch, y = 154 + (i / HomeColumns) * ((Height - 328) / 4);
+        if (commandY < Height - 162 && y + 162 > commandY - 30) continue;
         auto name = i < HomeCount ? label(Titles[int(HomeApps[i])]) : apps_.name(i - HomeCount + 1);
         if (name.empty())
           name = label("Slot") + " " + char('A' + i - HomeCount);
@@ -1699,7 +1699,7 @@ void System::paint(bool force) {
       break;
     case Page::Setup:
       if (setupStep_ == 0)
-        canvas_.text(56, 200, "PocketMage Fold     /     ED060KD1", 2);
+        canvas_.text(56, 200, "PocketMage Fold     /     " FOLD_PANEL_NAME, 2);
       if (setupStep_ == 1)
         canvas_.text(56, 200, label("Clock") + "     " + formatDate(clockNow(), "%Y-%m-%d %H:%M"), PM_FONT_UI32);
       if (setupStep_ == 2)
@@ -1730,14 +1730,14 @@ void System::paint(bool force) {
         auto month = t.tm_mon;
         const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
         for (int i = 0; i < 7; ++i)
-          canvas_.text(70 + i * 185, 260, label(days[i]), PM_FONT_UI32);
+          canvas_.text(70 + i * ((Width - 148) / 7), 260, label(days[i]), PM_FONT_UI32);
         for (int d = 1; d <= 31; ++d) {
           time_t date = first + (d - 1) * 86400;
           struct tm q {};
           gmtime_r(&date, &q);
           if (q.tm_mon != month)
             break;
-          int cell = t.tm_wday + d - 1, x = 70 + cell % 7 * 185, y = 320 + cell / 7 * 50;
+          int cell = t.tm_wday + d - 1, x = 70 + cell % 7 * ((Width - 148) / 7), y = 320 + cell / 7 * 50;
           if (d == day)
             canvas_.rect(x - 12, y - 31, 70, 43);
           canvas_.text(x, y, std::to_string(d), PM_FONT_UI32, d != day);
