@@ -48,7 +48,7 @@ static int logicalKey(NSEvent *event) {
   if (event.modifierFlags & NSEventModifierFlagCommand) { [super keyDown:event]; return; }
   _physical = event.characters;
   _dispatching = YES;
-  [self interpretKeyEvents:@[event]];
+  [super keyDown:event];
   _dispatching = NO;
   _physical = nil;
   if (!self.hasMarkedText) _composing = NO;

@@ -164,6 +164,35 @@ int main(int argc, char** argv) {
       for (auto c : bytes) fprintf(stderr, "%02x ", uint8_t(c));
       check(false, "native keyboard event sequence");
     }
+    NSTextInputContext *context = keyboard.inputContext;
+    NSString *pinyin = @"com.apple.inputmethod.SCIM.ITABC";
+    if ([context.keyboardInputSources containsObject:pinyin] && CGPreflightPostEventAccess()) {
+      NSString *saved = context.selectedKeyboardInputSource;
+      context.selectedKeyboardInputSource = pinyin;
+      spin(.3);
+      auto press = [&](unsigned short code) {
+        for (bool down : {true, false}) {
+          CGEventRef ev = CGEventCreateKeyboardEvent(nullptr, code, down);
+          CGEventPostToPid(getpid(), ev);
+          CFRelease(ev);
+        }
+        spin(.08);
+      };
+      unsigned short codes[] = {6, 4, 31, 32, 13, 32};
+      for (size_t i = 0; i < sizeof codes / sizeof codes[0]; ++i) {
+        press(codes[i]);
+      }
+      auto preedit = readBytes(master);
+      bool marked = keyboard.hasMarkedText && preedit.empty();
+      press(49);
+      auto committed = readBytes(master);
+      context.selectedKeyboardInputSource = saved;
+      spin(.15);
+      check(marked && committed == serialText("周五"), "Apple Pinyin preedit and one 周五 commit");
+      puts("PASS macOS Simplified Pinyin selected 周五");
+    } else {
+      puts("SKIP system Pinyin keystrokes: input source or local event-posting access unavailable");
+    }
     check(NSPasteboard.generalPasteboard.changeCount == pasteboardVersion, "system clipboard unchanged");
     [window makeFirstResponder:ports];
     [keyboard insertText:@"ignored" replacementRange:none];
