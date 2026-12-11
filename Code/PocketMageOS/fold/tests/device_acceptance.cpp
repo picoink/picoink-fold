@@ -10,6 +10,7 @@
 #include "esp_timer.h"
 #include "fold_input.h"
 #include "ime_bar.h"
+#include "caret_pixels.h"
 #include "nvs.h"
 #include "panel.h"
 #include "presenter.h"
@@ -242,6 +243,23 @@ void deviceAcceptance(fold::Module& module) {
     verify(!os.ime().candidates().empty() &&
                std::equal(elfFooter.begin(), elfFooter.end(), os.screen().data() + ImeBar::StatusTop * Stride),
            "ELF save status and input mode survive composition");
+    os.key(PM_ESCAPE);  // Cancel preedit, then leave the note.
+    os.key(PM_ESCAPE);
+    send("txt\r");
+    os.commitText("国𬺓W");
+    os.key(PM_LEFT);
+    os.key(PM_LEFT);
+    for (int i = 0; i < 3; ++i) {
+      int size = os.textScale();
+      draw("Mixed writing with an insertion caret");
+      verify(test::caretRowMatches(os.screen(), size, "国", "𬺓W"),
+             size == 1 ? "24 px caret gap" : size == 2 ? "48 px caret gap" : "72 px caret gap");
+      os.key(PM_RIGHT);
+      draw("Move caret across supplementary character");
+      verify(test::caretRowMatches(os.screen(), size, "国𬺓", "W"), "Restore glyph after caret moved");
+      os.key(PM_LEFT);
+      os.key(PM_SIZE);
+    }
   }
   {
     setPreference("textScale", "2");

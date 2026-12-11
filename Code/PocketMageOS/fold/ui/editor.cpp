@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "text_caret.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -481,7 +482,10 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom) {
         canvas.rect(x, baseline - 18 * scale, 4 * scale, (style.kind == 'q' ? 23 : 4) * scale);
         x += 16 * scale;
       }
-      canvas.text(x, baseline, text, scale);
+      if (caret == std::string::npos)
+        canvas.text(x, baseline, text, scale);
+      else
+        paintCaretText(canvas, x, baseline, text, caret, scale, Width - x);
       if (style.heading())
         canvas.text(x + scale, baseline, text, scale);
       if (style.kind == 'H')
@@ -489,15 +493,16 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom) {
       if (hlBegin < hlEnd) {
         int left = x + Canvas::measure(text.substr(0, hlBegin), scale);
         int right = x + Canvas::measure(text.substr(0, hlEnd), scale);
+        if (caret != std::string::npos) {
+          if (hlBegin >= caret) left += caretSpan(scale);
+          if (hlEnd > caret) right += caretSpan(scale);
+        }
         if (hlEnd > text.size()) right += 6 * scale;
         canvas.rect(left, baseline + 3 * scale, right - left, 2 * scale);
       }
       previous.highlightBegin = hlBegin;
       previous.highlightEnd = hlEnd;
       previous.style = style.kind;
-      if (caret != std::string::npos)
-        canvas.rect(Margin + Canvas::measure(text.substr(0, caret), scale), y, 2 * scale,
-                    28 * scale);
       previous.text = text;
       previous.caret = caret;
     }

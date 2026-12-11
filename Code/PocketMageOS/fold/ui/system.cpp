@@ -1,5 +1,6 @@
 #include "system.h"
 #include "ime_bar.h"
+#include "text_caret.h"
 
 #include <sys/stat.h>
 
@@ -1384,16 +1385,11 @@ void System::paintTaskForm(int bottom) {
     bool focus = taskField_ == i;
     canvas_.text(78, y, label(TaskLabels[i]));
     const auto& value = focus ? input_ : recordFields_[i];
-    size_t from = 0;
-    if (focus)
-      while (from < caret_ &&
-             Canvas::measure(std::string_view(value).substr(from, caret_ - from), 2) > Width - 175)
-        from = utf8::next(value, from);
-    auto shown = std::string_view(value).substr(from);
-    canvas_.text(78, y + 83, shorten(std::string(shown), (Width - 160) / 2), 2);
     if (focus) {
       canvas_.rect(52, y - 28, 6, 144);
-      canvas_.rect(78 + Canvas::measure(shown.substr(0, caret_ - from), 2), y + 37, 3, 53);
+      paintCaretText(canvas_, 78, y + 83, value, caret_, 2, Width - 160);
+    } else {
+      canvas_.text(78, y + 83, shorten(value, (Width - 160) / 2), 2);
     }
     canvas_.rect(76, y + 112, Width - 152, focus ? 3 : 1);
   }
@@ -1602,14 +1598,7 @@ void System::paint(bool force) {
       }
     } else
       visible = input_;
-    size_t from = 0;
-    while (from < visibleCaret && Canvas::measure(std::string_view(visible).substr(
-                                      from, visibleCaret - from)) > Width - 340)
-      from = utf8::next(visible, from);
-    auto shown = visible.substr(from);
-    canvas_.text(150, top + 300, shorten(shown, Width - 300));
-    int x = 150 + Canvas::measure(std::string_view(visible).substr(from, visibleCaret - from));
-    canvas_.rect(x, top + 274, 2, 34);
+    paintCaretText(canvas_, 150, top + 300, visible, visibleCaret, 1, Width - 300);
     canvas_.rect(150, top + 322, Width - 300, 2);
     hint = locked_ ? "Enter to unlock" : "Enter to confirm   /   Esc to cancel";
   }

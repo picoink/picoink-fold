@@ -1,5 +1,6 @@
 #include "host.h"
 #include "ime_bar.h"
+#include "../../Code/PocketMageOS/fold/tests/caret_pixels.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,40 @@ static void packedGlyphs() {
     throw std::runtime_error("Scaled glyphs differ from reference raster");
 }
 
+static void caretSpacing() {
+  const std::string sample = "国𬺓WM";
+  for (int scale : {1, 2, 3}) {
+    Editor editor;
+    editor.scale = scale;
+    editor.open(sample);
+    Canvas frame;
+    ScreenRows rows{};
+    auto check = [&](size_t pos) {
+      editor.paint(frame, &rows);
+      std::string_view line(sample);
+      if (!test::caretRowMatches(frame, scale, line.substr(0, pos), line.substr(pos)))
+        throw std::runtime_error("Caret or neighbouring glyph changed at a UTF-8 boundary");
+    };
+    check(0);
+    for (size_t pos : {3, 7, 8, 9}) { editor.key(PM_RIGHT); check(pos); }
+    for (size_t pos : {8, 7, 3, 0}) { editor.key(PM_LEFT); check(pos); }
+    if (editor.fileContent() != sample) throw std::runtime_error("Caret inserted document bytes");
+
+    std::string full;
+    for (int i = 0; i < (Width - 72) / (24 * scale); ++i) full += "国";
+    editor.open(full + "𬺓");
+    frame.clear();
+    editor.key(PM_END);
+    editor.paint(frame);
+    if (editor.position() != full.size() || !test::caretRowMatches(frame, scale, full, ""))
+      throw std::runtime_error("Caret changed soft-wrap position or clipped the last glyph");
+    editor.key(PM_DOC_END);
+    editor.paint(frame, &rows);
+    if (!test::caretRowMatches(frame, scale, "𬺓", "", 1))
+      throw std::runtime_error("Wrapped-line caret gap lost");
+  }
+}
+
 int main() {
   char temp[] = "/tmp/fold-render-XXXXXX";
   if (!mkdtemp(temp))
@@ -29,6 +64,7 @@ int main() {
   fs::path root(temp);
   try {
     packedGlyphs();
+    caretSpacing();
     Canvas clipped;
     clipped.rect(-8, -1, Width + 16, 4);
     clipped.rect(0, 1, Width, 1, false);
