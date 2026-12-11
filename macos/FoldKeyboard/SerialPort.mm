@@ -93,7 +93,11 @@ static BOOL alreadyOpen(NSString *path) {
 }
 - (void)close {
   [_timer invalidate]; _timer = nil;
-  if (_fd >= 0) { close(_fd); _fd = -1; }
+  if (_fd >= 0) {
+    tcflush(_fd, TCOFLUSH);
+    close(_fd);
+    _fd = -1;
+  }
   _pending.length = 0;
   _path = nil;
 }

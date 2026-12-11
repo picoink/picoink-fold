@@ -40,6 +40,14 @@ static void document() {
   check(!e.selecting(), "shrink selection to empty");
   e.key(PM_CUT);
   check(e.content() == "𬺓", "empty cut");
+  e.open(todo);
+  e.jump(6);
+  e.key(PM_MARK);
+  e.key(PM_END);
+  e.key(PM_COPY);
+  e.open("");
+  e.key(PM_PASTE);
+  check(e.content() == "发送会议纪要𬺓", "copy task name without Markdown or newline");
   Editor empty;
   empty.open("abc");
   empty.key(PM_SELECT_ALL);

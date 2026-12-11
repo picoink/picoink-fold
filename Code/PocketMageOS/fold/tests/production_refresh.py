@@ -1,6 +1,6 @@
 """Exercise the unmodified V7 firmware through its USB keyboard and scan log.
 
-Start with onboarding complete, PIN lock off, 48 px text and the current document saved.
+Start with onboarding complete, PIN lock off and the current document saved. Match --text-size to the device.
 This test reboots the board, writes an untitled Markdown sample, then discards it.
 """
 import argparse
@@ -11,7 +11,7 @@ import time
 import serial
 
 
-def check(port, log):
+def check(port, log, text_size=48):
     started = time.monotonic()
     full_scans = 0
     cleanups = 0
@@ -70,7 +70,7 @@ def check(port, log):
         time.sleep(.12)
         uart.rts = False
         until(r'Board: original EPDiy V7')
-        until(r'Page Home, writing size 48 px')
+        until(f'Page Home, writing size {text_size} px')
         until(r'A2 pass=1 frames=\d+ rows=1072 ')
         baseline = time.monotonic()
         uart.write(b'txt\r')
@@ -120,7 +120,8 @@ def check(port, log):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('port')
+    parser.add_argument('--text-size', type=int, choices=(48, 72), default=48)
     parser.add_argument('--log', type=Path, required=True)
     args = parser.parse_args()
     with args.log.open('x', encoding='utf-8') as output:
-        check(args.port, output)
+        check(args.port, output, args.text_size)

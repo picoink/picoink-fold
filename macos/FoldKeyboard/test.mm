@@ -7,6 +7,19 @@
 #include <util.h>
 #include <cstdio>
 
+// Exercise only the events created by this test, even on a shared GUI session.
+constexpr int64_t TestEvent = 0x464f4c44;
+static bool injecting;
+@interface KeyboardTestApplication : NSApplication
+@end
+@implementation KeyboardTestApplication
+- (void)sendEvent:(NSEvent *)event {
+  if ((event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp) &&
+      !injecting && (!event.CGEvent ||
+          CGEventGetIntegerValueField(event.CGEvent, kCGEventSourceUserData) != TestEvent)) return;
+  [super sendEvent:event];
+}
+@end
 static void check(bool condition, const char* msg) {
   if (!condition) { std::fprintf(stderr, "FAIL %s\n", msg); exit(1); }
 }
@@ -27,7 +40,9 @@ static NSEvent *event(NSWindow *window, unichar c, NSEventModifierFlags flags, B
       context:nil characters:s charactersIgnoringModifiers:s isARepeat:repeat keyCode:0];
 }
 static void stroke(NSWindow *window, unichar c, NSEventModifierFlags flags = 0, BOOL repeat = NO) {
+  injecting = true;
   [NSApp sendEvent:event(window, c, flags, repeat)];
+  injecting = false;
 }
 static std::string readBytes(int master) {
   spin(.1);
@@ -50,12 +65,13 @@ static void waitLog(NSMutableData *log, const char* expected) {
 }
 int main(int argc, char** argv) {
   @autoreleasepool {
-    [NSApplication sharedApplication];
+    [KeyboardTestApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     __attribute__((objc_precise_lifetime)) App *delegate = [App new];
     NSApp.delegate = delegate;
     [NSApp finishLaunching];
-    spin(.4);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:6];
+    do { spin(.1); } while ((!NSApp.active || !NSApp.keyWindow) && deadline.timeIntervalSinceNow > 0);
     NSWindow *window = NSApp.keyWindow;
     KeyboardView *keyboard = [delegate valueForKey:@"keyboard"];
     NSPopUpButton *ports = [delegate valueForKey:@"ports"];
@@ -156,6 +172,13 @@ int main(int argc, char** argv) {
       return 0;
     }
     using namespace fold;
+    NSTextInputContext *context = keyboard.inputContext;
+    NSString *originalSource = context.selectedKeyboardInputSource;
+    for (NSString *us in @[@"com.apple.keylayout.US", @"com.apple.keylayout.ABC"]) {
+      if ([context.keyboardInputSources containsObject:us]) { context.selectedKeyboardInputSource = us; break; }
+    }
+    [keyboard resetComposition];
+    spin(.4);
     NSInteger pasteboardVersion = NSPasteboard.generalPasteboard.changeCount;
     const auto cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift;
     std::string expected;
@@ -179,31 +202,36 @@ int main(int argc, char** argv) {
     auto bytes = readBytes(master);
     if (bytes != expected) {
       std::fprintf(stderr, "Received %zu expected %zu\n", bytes.size(), expected.size());
-      for (auto c : bytes) fprintf(stderr, "%02x ", uint8_t(c));
       check(false, "native keyboard event sequence");
     }
-    NSTextInputContext *context = keyboard.inputContext;
     NSString *pinyin = @"com.apple.inputmethod.SCIM.ITABC";
     if ([context.keyboardInputSources containsObject:pinyin] && CGPreflightPostEventAccess()) {
       NSString *saved = context.selectedKeyboardInputSource;
       context.selectedKeyboardInputSource = pinyin;
-      spin(.3);
+      spin(.8);
       auto press = [&](unsigned short code) {
         for (bool down : {true, false}) {
           CGEventRef ev = CGEventCreateKeyboardEvent(nullptr, code, down);
+          CGEventSetFlags(ev, 0);
+          CGEventSetIntegerValueField(ev, kCGEventSourceUserData, TestEvent);
           CGEventPostToPid(getpid(), ev);
           CFRelease(ev);
         }
         spin(.08);
       };
       unsigned short codes[] = {6, 4, 31, 32, 13, 32};
-      for (size_t i = 0; i < sizeof codes / sizeof codes[0]; ++i) {
-        press(codes[i]);
-      }
+      for (auto code : codes) press(code);
+      NSDate *ready = [NSDate dateWithTimeIntervalSinceNow:2];
+      while (!keyboard.hasMarkedText && ready.timeIntervalSinceNow > 0) spin(.05);
       auto preedit = readBytes(master);
       bool marked = keyboard.hasMarkedText && preedit.empty();
       press(49);
       auto committed = readBytes(master);
+      ready = [NSDate dateWithTimeIntervalSinceNow:2];
+      while (committed.empty() && ready.timeIntervalSinceNow > 0) committed += readBytes(master);
+      if (!marked || committed != serialText("周五"))
+        std::fprintf(stderr, "Pinyin test marked=%d preedit bytes=%zu commit bytes=%zu\n",
+                     int(marked), preedit.size(), committed.size());
       context.selectedKeyboardInputSource = saved;
       spin(.15);
       check(marked && committed == serialText("周五"), "Apple Pinyin preedit and one 周五 commit");
@@ -223,6 +251,9 @@ int main(int argc, char** argv) {
     [keyboard insertText:@"ignored" replacementRange:none];
     check(!NSApp.active && readBytes(master).empty(), "background input suppressed");
     [NSApp activateIgnoringOtherApps:YES]; [window makeKeyAndOrderFront:nil]; spin(.2);
+    auto backlog = serialText(std::string(MaxSerialText, 'n'));
+    NSData *block = [NSData dataWithBytes:backlog.data() length:backlog.size()];
+    for (unsigned i = 0; i < 3; ++i) check([serial send:block], "queue before disconnect");
     close(master); spin(.3);
     check(!serial.path, "device removal releases port");
     [keyboard insertText:@"offline" replacementRange:none];
@@ -233,6 +264,7 @@ int main(int argc, char** argv) {
     connect();
     stroke(window, 'g');
     check(readBytes(master) == serialKey('g'), "reconnect sends only fresh input");
+    context.selectedKeyboardInputSource = originalSource;
     [button performClick:nil]; close(master);
     puts("PASS native shortcuts, focus, composition, repeat, busy port and reconnect");
   }
