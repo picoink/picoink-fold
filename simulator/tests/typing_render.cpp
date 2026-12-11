@@ -212,7 +212,7 @@ int main() {
       for (char c : std::string("shi=")) key(c);
       if (live.ime().first() != 5) throw std::runtime_error("Missing second page");
       key('2');
-      for (char c : std::string("zzzzz")) key(c);
+      for (char c : std::string("qqqqqqqqqq")) key(c);
       if (!live.ime().candidates().empty()) throw std::runtime_error("Expected no candidates");
       key(PM_BACKSPACE);
       key(PM_ESCAPE);

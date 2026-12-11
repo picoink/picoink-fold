@@ -112,10 +112,10 @@ void Query::walk(unsigned node, size_t pos, Reading reading, bool whole, bool li
     auto childId = [&](unsigned i) { return u16(d.nodes + i * 8); };
     auto follow = [&](unsigned child, unsigned alias) {
       auto kind = Kind(packed(alias) >> 12);
-      if ((literal && kind != Exact) || (reading.kind == Neighbor && kind == Neighbor)) return;
-      // Costs are in log2-frequency units. Full syllables win ties over
-      // abbreviations, and keyboard guesses carry the largest discount.
-      constexpr unsigned penalty[] = {0, 1, 2, 3, 5};
+      if (literal && kind != Exact) return;
+      // librime spelling credibility: abbreviation .1, completion .05,
+      // correction .01. Quantize -log2(credibility) for the fixed-point scorer.
+      constexpr unsigned penalty[] = {0, 3, 4, 7, 7};
       walk(child, edge.end, {std::max(kind, reading.kind), reading.penalty + penalty[kind],
                              reading.hasFull || kind == Exact}, whole, literal, visit);
     };

@@ -331,6 +331,19 @@ class Workflow(unittest.TestCase):
         self.key("save")
         self.assertEqual(doc.read_bytes(), (expected + "西安").encode())
 
+    def test_visible_candidate_keys_match_saved_text(self):
+        self.enter("term")
+        self.cmd("serial", text="edit /choices.md\r")
+        content = ""
+        for code in ("hh", "shi=", "zhonghuarenmingongheguo"):
+            for index, key in enumerate(("1", "2", "3", "4", "5", "space")):
+                page = self.cmd("serial", text=code)["candidates"]
+                self.assertEqual(len(page), 5)
+                content += page[index % 5]
+                self.key(key)
+                self.key("save")
+                self.assertEqual((self.root / "flash/choices.md").read_text(), content)
+
     def test_mixed_learning_paging_and_length(self):
         self.enter("txt")
         for attempt in range(2):

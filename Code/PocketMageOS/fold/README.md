@@ -47,11 +47,11 @@ Press Enter through the first-time setup. Choose an icon with the arrows and Ent
 
 输入“怎么样”时，可以打 `zenmy`、`zmeyang`、`zenmya` 或 `zen'm'y`。常见错序 `zenmeyagn` 也能选出“怎么样”。初次输入 `zenmeya`，空格提交“怎么呀”，按 `2` 提交“怎么样”。在这一拼写下手选两次“怎么样”，它就会升为首选。1–3 个字母的短码先列正常候选，再列纠错候选，可按 `=` 继续查找。
 
-拼写规则取自固定版本雾凇的 47 条启用规则，并支持 QWERTY 同一行的左右邻键。每个词允许一处邻键替换。键位来自 librime 的近键测试与 Fcitx 的 libime 映射。漏键和倒序按雾凇已收录的拼写处理。一个完整音节也可多敲一次同一字母，例如 `yaang` 或 `yangg`。[雾凇规则](https://github.com/iDvel/rime-ice/blob/31ab2d1/rime_ice.schema.yaml#L351-L448) · [librime 用例](https://github.com/rime/librime/blob/7dc0efbcd7b920affda3f922822dd46cdbdc6b03/test/corrector_test.cc#L76-L101) · [libime 键位](https://github.com/fcitx/libime/blob/53df6a248793f9a00c1769e658630de313f3e419/src/libime/pinyin/pinyincorrectionprofile.cpp#L20-L49)
+拼写规则取自固定版本雾凇的 47 条启用规则，并支持 QWERTY 同一行的左右邻键。每个音节允许一处邻键替换，词中不同音节可以分别纠错。键位来自 librime 的近键测试与 Fcitx 的 libime 映射。漏键和倒序按雾凇已收录的拼写处理。一个完整音节也可多敲一次同一字母，例如 `yaang` 或 `yangg`。[雾凇规则](https://github.com/iDvel/rime-ice/blob/31ab2d1/rime_ice.schema.yaml#L351-L448) · [librime 用例](https://github.com/rime/librime/blob/7dc0efbcd7b920affda3f922822dd46cdbdc6b03/test/corrector_test.cc#L76-L101) · [libime 键位](https://github.com/fcitx/libime/blob/53df6a248793f9a00c1769e658630de313f3e419/src/libime/pinyin/pinyincorrectionprofile.cpp#L20-L49)
 
 候选也包括按词频组合的整句。选词记录保存在 FAT 上的 `/sys/ime-frequency.tsv`。PIN、时间和数字字段直接接收按键。USB 终端可直接发送 UTF-8，桌面系统输入法也可直接提交中文。TXT 保留原有 UTF-8 BOM，遇到无效编码时会提示并保留原文件。
 
-词库来自雾凇拼音 `31ab2d1`。基础词库以明确注音和上游词频选词。索引和词条共 2,314,171 字节，收录 8,757 条单字读音、8,183 个不同单字和 85,786 个常用词。24 像素单色字库包含 8,221 个字形，Noto Sans CJK SC 提供主字形，Plangothic P1 补齐 6 个缺字，另含中文标点。固件和桌面构建都会逐条检查候选与界面字形。
+词库来自雾凇拼音 `31ab2d1`。基础词库以明确注音和上游词频选词。索引和词条共 2,313,194 字节，收录 8,757 条单字读音、8,183 个不同单字和 85,786 个常用词。24 像素单色字库包含 8,221 个字形，Noto Sans CJK SC 提供主字形，Plangothic P1 补齐 6 个缺字，另含中文标点。固件和桌面构建都会逐条检查候选与界面字形。
 
 首页和终端命令栏默认英文，Ctrl-G 可在命令内拼出中文路径。返回正文会恢复写作输入模式。
 

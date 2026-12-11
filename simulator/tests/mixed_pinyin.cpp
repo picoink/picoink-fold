@@ -28,6 +28,7 @@ int main() {
       }
     };
     contains("chsng", "长", true);
+    contains("chabgtyan", "长团", true);
     contains("chpng", "长", false);
     contains("yagn", "样", true);
     contains("yaang", "样", true);
