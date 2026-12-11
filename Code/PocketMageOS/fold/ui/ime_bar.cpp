@@ -104,20 +104,25 @@ void ImeBar::paintRow(Canvas& canvas, int first, int end, int y) const {
 void ImeBar::paint(Canvas& canvas, bool chinese) const {
   canvas.rect(0, top_, Width, StatusTop - top_, false);
   canvas.rect(Margin, top_, Available, 2);
-  std::string guide;
+  int guideX = Width - Margin;
   if (count_) {
-    guide = chinese ? "空格选首项" : "Space selects first";
     auto pages = (ime_.candidateCount() + Pinyin::PageSize - 1) / Pinyin::PageSize;
     if (pages > 1) {
       auto page = ime_.first() / Pinyin::PageSize + 1;
-      guide += "    ";
-      if (page > 1) guide += chinese ? "- 上页   " : "- Prev   ";
-      guide += std::to_string(page) + "/" + std::to_string(pages);
-      if (page < pages) guide += chinese ? "   = 下页" : "   = Next";
+      std::string navigation;
+      if (page > 1) navigation = chinese ? "- 上页   " : "- Prev   ";
+      navigation += std::to_string(page) + "/" + std::to_string(pages);
+      if (page < pages) navigation += chinese ? "   = 下页" : "   = Next";
+      // Match the native toolbar font. Frequent page-count changes then
+      // avoid evicting writing glyphs from the 48/72 px atlas.
+      guideX -= Canvas::measure(navigation, PM_FONT_UI32);
+      canvas.text(guideX, top_ + 41, navigation, PM_FONT_UI32);
+      guideX -= Gap;
     }
+    std::string_view hint = chinese ? "空格选首项" : "Space selects first";
+    guideX -= Canvas::measure(hint, 2);
+    canvas.text(guideX, top_ + 47, hint, 2);
   }
-  const int guideX = Width - Margin - Canvas::measure(guide, 2);
-  canvas.text(guideX, top_ + 47, guide, 2);
   std::string_view spelling = ime_.spelling(); // ASCII, including typed syllable boundaries.
   const int room = guideX - Margin - Gap;
   if (Canvas::measure(spelling, 2) > room) {
