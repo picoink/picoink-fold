@@ -18,7 +18,7 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../tools/embed_examples.py" "${fold_sdk}/build_app.py"
       "${fold_sdk}/src/app_entry.cpp" "${fold_sdk}/xtensa-sections.ld" ${example_inputs} VERBATIM)
 endif()
-set(fold_sources ${example_source} ${rime_asset} "${CMAKE_CURRENT_LIST_DIR}/wifi.cpp" "${CMAKE_CURRENT_LIST_DIR}/pinyin.cpp" "${CMAKE_CURRENT_LIST_DIR}/ime_bar.cpp" "${CMAKE_CURRENT_LIST_DIR}/system.cpp" "${CMAKE_CURRENT_LIST_DIR}/editor.cpp"
+set(fold_sources ${example_source} ${rime_asset} "${CMAKE_CURRENT_LIST_DIR}/wifi.cpp" "${CMAKE_CURRENT_LIST_DIR}/pinyin.cpp" "${CMAKE_CURRENT_LIST_DIR}/pinyin_dictionary.cpp" "${CMAKE_CURRENT_LIST_DIR}/ime_bar.cpp" "${CMAKE_CURRENT_LIST_DIR}/system.cpp" "${CMAKE_CURRENT_LIST_DIR}/editor.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/apps.cpp" "${CMAKE_CURRENT_LIST_DIR}/script.cpp"
     "${fold_os}/src/elf_app_manifest.cpp" "${fold_os}/src/assets.cpp"
     "${fold_wrench}/wrench.cpp")

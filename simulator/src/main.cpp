@@ -40,8 +40,8 @@ Object state(const System &os) {
   picojson::array candidates;
   const auto &ime = os.ime();
   for (size_t i = ime.first();
-       i < std::min(ime.first() + 5, ime.candidates().size()); ++i)
-    candidates.emplace_back(ime.candidates()[i]);
+       i < std::min(ime.first() + 5, ime.candidateCount()); ++i)
+    candidates.emplace_back(std::string(ime.candidate(i)));
   return {{"locale", Json(std::string(os.chinese() ? "zh-CN" : "en"))},
           {"ime", Json(os.imeEnabled())},
           {"wifi_status", Json(os.wifiStatus())},

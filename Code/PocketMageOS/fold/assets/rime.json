@@ -3,6 +3,7 @@
   "commit": "31ab2d1b4d0b12e94ec7346d9994998c4b02ff25",
   "source_sha256": {
     "8105": "1f9a42b91dea6982baee2551981780271aeffd78876662b9c9f324e56b37b120",
+    "schema": "ec4b0dd02ac287f53fe401f315cde648913eb60bb8cf8d9a8a613d1eb4f9698b",
     "base": "6b5dc3b0663526166bb11a558876b857bc5e29a3e461dd6c31907715e9428edc"
   },
   "source_directory": "https://github.com/iDvel/rime-ice/tree/31ab2d1b4d0b12e94ec7346d9994998c4b02ff25/cn_dicts",
@@ -11,8 +12,12 @@
   "distinct_characters": 8183,
   "supplementary_characters": 205,
   "words": 85786,
-  "format": "FPI2",
-  "initial_groups": 25443,
-  "bytes": 2535760,
-  "sha256": "67ec6cea53d1ac96926001577b68e4b6dd45a9bfc136f8359957e9b07dacac0d"
+  "format": "FPI3",
+  "vocabulary_sha256": "60561075c072acee16a9f7874287f9958b63aadee16402baba295728c125ef09",
+  "spelling_forms": 4066,
+  "trie_nodes": 97753,
+  "first_pages": 4930,
+  "first_page_bytes": 263464,
+  "bytes": 2314171,
+  "sha256": "b8da59b81f91cccdcac6e71592a169f4ec901a48e6b5235502f888138335cab7"
 }

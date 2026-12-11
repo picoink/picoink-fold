@@ -33,7 +33,7 @@ Press Enter through the first-time setup. Choose an icon with the arrows and Ent
 
 ## 简体中文与雾凇拼音
 
-首次启动使用简体中文。在「设置」最后一项「语言 / Language」可切换英文。界面语言和输入模式分别保存。在文本、文件名、任务名称、日程备注和使用 Fold SDK 声明文本焦点的应用中，用桌面键盘或 USB 串口输入全拼或音节首字母。每页最多五个候选，固定显示在底部状态栏上方。文件名、保存提示和输入模式在选字时仍然可见。拼音用 48 像素，候选序号用 32 像素。每页首项以黑色圆点中的白色 1 标示，按空格即可选中。其余四项用无边框数字。正文设为 72 像素时，常用候选也用 72 像素。当前页放不下的长词会分两行，必要时使用 48 像素。特别长的整句以省略号保留开头和结尾。确认或取消后，正文恢复写作空间。[72 像素候选](docs/ime-candidates-72.png) · [长词排版](docs/ime-candidates-sentences.png)
+首次启动使用简体中文。在「设置」最后一项「语言 / Language」可切换英文。界面语言和输入模式分别保存。在文本、文件名、任务名称、日程备注和使用 Fold SDK 声明文本焦点的应用中，用桌面键盘或 USB 串口混用完整音节、首字母和音节前几位。每页最多五个候选，固定显示在底部状态栏上方。文件名、保存提示和输入模式在选字时仍然可见。拼音用 48 像素，候选序号用 32 像素。每页首项以黑色圆点中的白色 1 标示，按空格即可选中。其余四项用无边框数字。正文设为 72 像素时，常用候选也用 72 像素。当前页放不下的长词会分两行，必要时使用 48 像素。特别长的整句以省略号保留开头和结尾。确认或取消后，正文恢复写作空间。[72 像素候选](docs/ime-candidates-72.png) · [长词排版](docs/ime-candidates-sentences.png)
 
 | 按键 | 操作 |
 | --- | --- |
@@ -45,13 +45,17 @@ Press Enter through the first-time setup. Choose an icon with the arrows and Ent
 
 输入 `nihao`、`chongqing`、`xi'an`、`zhongyao` 可选出“你好”“重庆”“西安”“重要”。撇号指定音节边界。输入单个 `h` 可选“或”“好”等单字。输入 `hh` 可用 `2` 选择“很好”，选过后它会升到首位，下次可用空格确认。[简拼选字示例](docs/ime-candidates-initials.png)
 
+输入“怎么样”时，可以打 `zenmy`、`zmeyang`、`zenmya` 或 `zen'm'y`。常见错序 `zenmeyagn` 也能选出“怎么样”。初次输入 `zenmeya`，空格提交“怎么呀”，按 `2` 提交“怎么样”。在这一拼写下手选两次“怎么样”，它就会升为首选。1–3 个字母的短码先列正常候选，再列纠错候选，可按 `=` 继续查找。
+
+拼写规则取自固定版本雾凇的 47 条启用规则，并支持 QWERTY 同一行的左右邻键。每个词允许一处邻键替换。键位来自 librime 的近键测试与 Fcitx 的 libime 映射。漏键和倒序按雾凇已收录的拼写处理。一个完整音节也可多敲一次同一字母，例如 `yaang` 或 `yangg`。[雾凇规则](https://github.com/iDvel/rime-ice/blob/31ab2d1/rime_ice.schema.yaml#L351-L448) · [librime 用例](https://github.com/rime/librime/blob/7dc0efbcd7b920affda3f922822dd46cdbdc6b03/test/corrector_test.cc#L76-L101) · [libime 键位](https://github.com/fcitx/libime/blob/53df6a248793f9a00c1769e658630de313f3e419/src/libime/pinyin/pinyincorrectionprofile.cpp#L20-L49)
+
 候选也包括按词频组合的整句。选词记录保存在 FAT 上的 `/sys/ime-frequency.tsv`。PIN、时间和数字字段直接接收按键。USB 终端可直接发送 UTF-8，桌面系统输入法也可直接提交中文。TXT 保留原有 UTF-8 BOM，遇到无效编码时会提示并保留原文件。
 
-词库来自雾凇拼音 `31ab2d1`。基础词库以明确注音和上游词频选词。索引和词条共 2,535,760 字节，收录 8,757 条单字读音、8,183 个不同单字和 85,786 个常用词。24 像素单色字库包含 8,221 个字形，Noto Sans CJK SC 提供主字形，Plangothic P1 补齐 6 个缺字，另含中文标点。固件和桌面构建都会逐条检查候选与界面字形。
+词库来自雾凇拼音 `31ab2d1`。基础词库以明确注音和上游词频选词。索引和词条共 2,314,171 字节，收录 8,757 条单字读音、8,183 个不同单字和 85,786 个常用词。24 像素单色字库包含 8,221 个字形，Noto Sans CJK SC 提供主字形，Plangothic P1 补齐 6 个缺字，另含中文标点。固件和桌面构建都会逐条检查候选与界面字形。
 
 首页和终端命令栏默认英文，Ctrl-G 可在命令内拼出中文路径。返回正文会恢复写作输入模式。
 
-在仓库根目录运行以下命令可复现词库。来源哈希与许可见 `fold/assets/rime.json`、`RIME-CREDITS.txt` 和 `RIME-LICENSE.txt`（位于 `Code/PocketMageOS` 下）。字体输入文件、栅格化工具版本和生成方法见 SDK 的 `fold/assets/sources.json` 与 `fold/README.md`。
+在装有 Python 3.9+ 和原生 C++17 编译器的 macOS 或 Linux 上，从仓库根目录运行以下命令可复现词库。生成器用固件的候选算法预排 4,930 个常用拼写的首页。翻页和个性化排序均可查询完整词库。来源哈希与许可见 `fold/assets/rime.json`、`RIME-CREDITS.txt` 和 `RIME-LICENSE.txt`（位于 `Code/PocketMageOS` 下）。字体输入文件、栅格化工具版本和生成方法见 SDK 的 `fold/assets/sources.json` 与 `fold/README.md`。
 
 ```sh
 git clone https://github.com/iDvel/rime-ice.git /tmp/fold-rime-ice

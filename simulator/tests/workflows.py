@@ -296,6 +296,72 @@ class Workflow(unittest.TestCase):
         self.enter("txt")
         self.assertEqual(self.cmd("serial", text="hh")["candidates"][0], "很好")
 
+    def test_mixed_spelling_on_keyboard_and_serial(self):
+        self.enter("term")
+        self.cmd("serial", text="edit /\x07zenmy \x07.md\r")
+        self.page("TXT")
+        doc = self.root / "flash/怎么样.md"
+        expected = ""
+        for code in ("zenmy", "zenmey", "zmeyang", "zmyang", "zenmya", "zen'm'y", "zenmeyagn"):
+            for source in ("keyboard", "serial"):
+                with self.subTest(code=code, source=source):
+                    if source == "keyboard":
+                        for c in code:
+                            page = self.key(c)
+                    else:
+                        page = self.cmd("serial_bytes", bytes=list(code.encode()))
+                    self.assertEqual(page["candidates"][0], "怎么样")
+                    self.key("space")
+                    expected += "怎么样"
+        for code in ("zenmeyaang", "zenmeyangg"):
+            page = self.cmd("serial", text=code)["candidates"]
+            self.assertIn("怎么样", page)
+            self.key("escape")
+        self.cmd("serial", text="zenmeyagx\x7fn ")
+        self.cmd("serial", text="zenmy\x1b")
+        self.cmd("serial", text="zenmy\r")
+        self.cmd("serial", text="\x07zenmy\x07")
+        expected += "怎么样zenmyzenmy"
+        self.key("save")
+        self.assertEqual(doc.read_bytes(), expected.encode())
+        self.key("escape")
+        self.enter("/怎么样.md")
+        self.key("end")
+        self.cmd("serial", text="xi'an ")
+        self.key("save")
+        self.assertEqual(doc.read_bytes(), (expected + "西安").encode())
+
+    def test_mixed_learning_paging_and_length(self):
+        self.enter("txt")
+        for attempt in range(2):
+            page = self.cmd("serial", text="zenmeya")["candidates"]
+            self.assertEqual(page[:2], ["怎么呀", "怎么样"])
+            self.key("2")
+        self.assertEqual(self.cmd("serial", text="zenmeya")["candidates"][0], "怎么样")
+        self.key("escape")
+        self.assertEqual(self.cmd("serial", text="zenmeyan")["candidates"][0], "怎么眼")
+        self.key("escape")
+        page = self.cmd("serial", text="hh=")["candidates"]
+        self.key("escape")
+        self.cmd("serial", text="hh=2")
+        self.cmd("serial", text="z" * 50)
+        self.assertEqual(self.cmd("state")["preedit"], "z" * 48)
+        self.key("escape")
+        self.key("save")
+        self.key("enter")
+        self.assertEqual((self.root / "flash/note.md").read_text(), "怎么样怎么样" + page[1])
+        self.cmd("advance", ms=1000)
+        freq = self.root / "flash/sys/ime-frequency.tsv"
+        deadline = time.monotonic() + 3
+        while (not freq.exists() or "zenmeya\t怎么样\t2" not in freq.read_text()) and time.monotonic() < deadline:
+            self.cmd("state")
+            time.sleep(.01)
+        self.assertIn("zenmeya\t怎么样\t2", freq.read_text())
+        self.client.close()
+        self.start()
+        self.enter("txt")
+        self.assertEqual(self.cmd("serial", text="zenmeya")["candidates"][0], "怎么样")
+
     def test_ime_learning_and_language(self):
         self.enter("txt")
         first = self.cmd("serial", text="shi")["candidates"]
@@ -436,14 +502,14 @@ class Workflow(unittest.TestCase):
         self.assertEqual(note.read_text(), "你好，𬺓")
         self.key("escape")
         self.enter("a")
-        self.cmd("serial", text="chongqing ")
+        self.cmd("serial", text="zenmeyagn ")
         self.key("save")
-        self.assertEqual(note.read_text(), "你好，𬺓重庆")
+        self.assertEqual(note.read_text(), "你好，𬺓怎么样")
 
     def test_task_form_and_command_focus(self):
         self.enter("tasks")
         self.key("n")
-        self.assertEqual(self.cmd("serial", text="nihao")["candidates"][0], "你好")
+        self.assertEqual(self.cmd("serial", text="zenmy")["candidates"][0], "怎么样")
         self.key("space")
         self.assertIn("Due", self.key("tab")["prompt"])
         self.assertIn("Priority", self.key("down")["prompt"])
@@ -452,7 +518,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.key("tab")["prompt"], "Task name")
         self.key("save")
         data = self.root / "flash/sys/tasks.txt"
-        self.assertRegex(data.read_text(), r"^你好\|\d{8}\|4\|0\n$")
+        self.assertRegex(data.read_text(), r"^怎么样\|\d{8}\|4\|0\n$")
         self.client.close()
         self.start()
         self.enter("tasks")

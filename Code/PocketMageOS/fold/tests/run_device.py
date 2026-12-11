@@ -39,7 +39,7 @@ def editing(uart):
     for char in "nihao":
         key(ord(char))
     key(escape)  # cancel preedit, retain the selected original
-    for char in "nihao ":
+    for char in "zenmy ":
         key(ord(char))
     text("AI会议𬺓")
     key(save)
@@ -56,7 +56,7 @@ def check(port):
         uart.rts = True
         time.sleep(0.12)
         uart.rts = False
-        deadline = time.monotonic() + 240
+        deadline = time.monotonic() + 300
         burst_index = None
         next_event = 0.0
         sent = edited = False
@@ -83,7 +83,7 @@ def check(port):
                 for byte in "𬺓".encode():
                     time.sleep(0.45)
                     uart.write(bytes([byte]))
-                uart.write(b"shi=2\x13\x1bb\rxi'an \x13\x1btasks\rnchongqing \t\t\x13\x1d")
+                uart.write(b"zenmy zenmeyagn zenmeya shi=2\x13\x1bb\rzenmy \x13\x1btasks\rnzenmeyagn \t\t\x13\x1d")
             if not edited and b"acceptance: Keyboard acceptance ready" in line:
                 editing(uart)
                 edited = True

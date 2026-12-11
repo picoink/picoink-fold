@@ -1,9 +1,10 @@
 #include "pinyin.h"
+#include "pinyin_dictionary.h"
+#include <array>
 
 #include <algorithm>
-#include <cmath>
-#include <cstring>
-#include <set>
+#include <functional>
+#include <iterator>
 #include <sstream>
 
 #include "fold_utf8.h"
@@ -12,94 +13,49 @@
 
 namespace fold {
 namespace {
-extern "C" const unsigned char fold_rime[];
-uint32_t number(const unsigned char* p) {
-  uint32_t v;
-  std::memcpy(&v, p, 4);
-  return v;
-}
-constexpr unsigned InitialBlock = 32;
-size_t entryCount() { return number(fold_rime + 4); }
-const char* indexedRecord(size_t slot) {
-  const auto* index = fold_rime + 8;
-  auto n = entryCount();
-  auto* offset = index + 3 * slot;
-  size_t value = offset[0] | (unsigned(offset[1]) << 8) | (unsigned(offset[2]) << 16);
-  return reinterpret_cast<const char*>(index + 3 * (n + (n + InitialBlock - 1) / InitialBlock) + value);
-}
-int compare(const char* reading, std::string_view key) {
-  for (char c : key) {
-    if (*reading == '\'')
-      ++reading;
-    if (*reading != c)
-      return int(*reading) - int(c);
-    ++reading;
-  }
-  return *reading;
-}
-struct Match {
-  std::string_view word;
-  uint32_t weight;
+using pinyin::Kind;
+constexpr size_t Beam = 5;
+struct Token {
+  const char* word;
+  int score;
+  Kind kind;
+  bool hasFull;
 };
-// The index is sorted by unseparated spelling. A typed apostrophe must land
-// on an actual syllable boundary in the matched entry (or between entries).
-template <class Fn> void lookup(std::string_view key, uint64_t breaks, Fn accept) {
-  size_t lo = 0, hi = entryCount();
-  while (lo < hi) {
-    size_t mid = (lo + hi) / 2;
-    if (compare(indexedRecord(mid), key) < 0)
-      lo = mid + 1;
-    else
-      hi = mid;
-  }
-  for (size_t i = lo; i < entryCount(); ++i) {
-    const char* reading = indexedRecord(i);
-    if (compare(reading, key) != 0)
-      break;
-    uint64_t boundaries = 1;
-    unsigned letters = 0;
-    while (*reading) {
-      if (*reading++ == '\'')
-        boundaries |= uint64_t(1) << letters;
-      else
-        ++letters;
-    }
-    if (breaks & ~(boundaries | (uint64_t(1) << letters)))
-      continue;
-    std::string_view word(reading + 1);
-    accept(
-        Match{word, number(reinterpret_cast<const unsigned char*>(word.data() + word.size() + 1))});
-  }
+struct Sentence {
+  std::string word;
+  int score = 0;
+  Kind kind = pinyin::Exact;
+  bool hasFull = false;
+};
+// Fixed-point log frequency keeps scoring cheap on the S3. Raw weight breaks
+// quantisation ties when ranking dictionary words.
+int frequencyScore(uint32_t weight) {
+  if (!weight) return 0;
+  int exponent = 31 - __builtin_clz(weight);
+  return 256 * exponent + int(((weight << (31 - exponent)) >> 23) & 255);
 }
-int compareInitials(const char* reading, std::string_view key) {
-  for (char initial : key) {
-    if (*reading != initial) return int(*reading) - int(initial);
-    while (*reading && *reading != '\'') ++reading;
-    if (*reading) ++reading;
+template<class T> void keepBest(std::vector<T>& beam, T value) {
+  if (beam.size() == Beam && value.score <= beam.back().score) return;
+  for (auto it = beam.begin(); it != beam.end(); ++it) {
+    if (std::string_view(it->word) != value.word) continue;
+    if (it->score >= value.score) return;
+    beam.erase(it);
+    break;
   }
-  return *reading;
+  auto slot = std::find_if(beam.begin(), beam.end(), [&](const T& old) {
+    return value.score > old.score ||
+           (value.score == old.score && std::string_view(value.word) < old.word);
+  });
+  beam.insert(slot, std::move(value));
+  if (beam.size() > Beam) beam.pop_back();
 }
-
-// Each directory slot samples 32 contiguous records in initials order. Start
-// before the first equal sample so matches spanning block boundaries survive.
-template <class Fn> void lookupInitials(std::string_view key, Fn accept) {
-  size_t n = entryCount(), lo = 0, hi = (n + InitialBlock - 1) / InitialBlock;
-  while (lo < hi) {
-    size_t mid = lo + (hi - lo) / 2;
-    if (compareInitials(indexedRecord(n + mid), key) < 0) lo = mid + 1;
-    else hi = mid;
-  }
-  size_t block = lo ? lo - 1 : 0;
-  const char* reading = indexedRecord(n + block);
-  for (size_t i = block * InitialBlock; i < n; ++i) {
-    int order = compareInitials(reading, key);
-    if (order > 0) break;
-    const char* word = reading + strlen(reading) + 1;
-    auto weight = reinterpret_cast<const uint8_t*>(word + strlen(word) + 1);
-    if (!order) accept(Match{word, number(weight)});
-    reading = reinterpret_cast<const char*>(weight + 4);
-  }
-}
+struct Choice {
+  std::string_view word;
+  int score;
+  uint32_t weight;
+  Kind kind;
+  bool preferred = false;
+};
 constexpr char memoryPath[] = "/sys/ime-frequency.tsv";
 }
 Pinyin::Pinyin(Store& store) : store_(store) {
@@ -119,7 +75,9 @@ void Pinyin::reset() {
     ++revision_;
   spelling_.clear();
   candidatesDirty_ = false;
+  total_ = 0;
   candidates_.clear();
+  sentences_.clear();
   first_ = 0;
 }
 void Pinyin::learn(const std::string& word) {
@@ -194,98 +152,168 @@ void Pinyin::spellingChanged() {
   candidatesDirty_ = true;
 }
 
-void Pinyin::ensureCandidates() const {
-  if (!candidatesDirty_)
+bool Pinyin::loadFirstPage() const {
+  const uint8_t* row = pinyin::firstPage(spelling_);
+  if (!row) return false;
+  unsigned total = row[0] | (unsigned(row[1]) << 8);
+  row += 2;
+  auto learned = learned_.lower_bound({spelling_, ""});
+  bool personal = learned != learned_.end() && learned->first.first == spelling_;
+  if (personal) {
+    auto next = std::next(learned);
+    if (next != learned_.end() && next->first.first == spelling_) return false;
+  }
+  size_t chosen = PageSize;
+  for (unsigned i = 0; i < std::min<size_t>(total, PageSize); ++i) {
+    direct_[i] = *row++;
+    std::string_view word(reinterpret_cast<const char*>(row));
+    candidates_.push_back(word);
+    row += word.size() + 1;
+    if (personal && word == learned->first.second) chosen = i;
+  }
+  // A single learned short literal/initial goes first. Resolve unusual or
+  // competing preferences against all readings, including deep-page choices.
+  if (personal && chosen != 0) {
+    if (chosen == PageSize || spelling_.size() > 3 || !direct_[chosen]) {
+      candidates_.clear();
+      return false;
+    }
+    std::rotate(candidates_.begin(), candidates_.begin() + chosen, candidates_.begin() + chosen + 1);
+  }
+  total_ = total;
+  return true;
+}
+
+std::string_view Pinyin::candidate(size_t index) const {
+  ensureCandidates(false);
+  if (index >= total_) return {};
+  if (index >= candidates_.size()) ensureCandidates(true);
+  return candidates_[index];
+}
+
+void Pinyin::ensureCandidates(bool all) const {
+  if (!candidatesDirty_ && (!all || candidates_.size() == total_))
     return;
   candidatesDirty_ = false;
+  total_ = 0;
   candidates_.clear();
-  std::string flat;
-  uint64_t breaks = 0;
-  for (char c : spelling_) {
-    if (c == '\'')
-      breaks |= uint64_t(1) << flat.size();
-    else
-      flat += c;
-  }
-  if (flat.empty())
-    return;
-  // Viterbi beam over byte positions in the ASCII spelling. The pinned tables
-  // contain 6.88 billion frequency units, hence roughly 33 bits per token.
-  using Scored = std::pair<double, std::string>;
-  constexpr size_t beam = 5;
-  std::vector<std::vector<Scored>> paths(flat.size() + 1);
-  paths[0].emplace_back(0, "");
-  std::vector<Scored> ranked;
-  auto better = [](const Scored& a, const Scored& b) {
-    return a.first == b.first ? a.second < b.second : a.first > b.first;
-  };
-  for (size_t start = 0; start < flat.size(); ++start) {
-    if (paths[start].empty())
-      continue;
-    for (size_t end = start + 1; end <= flat.size(); ++end) {
-      auto part = std::string_view(flat).substr(start, end - start);
-      uint64_t required = (breaks >> start) & ((uint64_t(1) << part.size()) - 1);
-      size_t alternatives = 0;
-      lookup(part, required, [&](Match m) {
-        bool exact = start == 0 && end == flat.size();
-        if (alternatives++ >= beam && !exact)
-          return;
-        double score = std::log2(1.0 + m.weight) - 33.0;
-        if (exact)
-          ranked.emplace_back(score, m.word);
-        if (alternatives > beam)
-          return;
-        auto& result = paths[end];
-        for (const auto& prefix : paths[start]) {
-          double combined = prefix.first + score;
-          if (result.size() == beam && combined < result.back().first)
-            continue;
-          Scored candidate{combined, prefix.second + std::string(m.word)};
-          auto duplicate = std::find_if(result.begin(), result.end(), [&](const Scored& old) {
-            return old.second == candidate.second;
-          });
-          if (duplicate != result.end()) {
-            if (duplicate->first >= combined)
-              continue;
-            result.erase(duplicate);
-          }
-          result.insert(std::lower_bound(result.begin(), result.end(), candidate, better),
-                        std::move(candidate));
-          if (result.size() > beam)
-            result.pop_back();
+  sentences_.clear();
+  if (spelling_.empty() || (!all && loadFirstPage())) return;
+  pinyin::Query query(spelling_);
+  if (!query.size()) return;
+  std::vector<Choice> ranked;
+  query.wordsFrom(0, true, false, [&](size_t, pinyin::Reading reading, pinyin::WordGroup group) {
+    for (auto record = group.begin; record != group.end;) {
+      uint32_t weight = pinyin::read32(record);
+      std::string_view word(reinterpret_cast<const char*>(record + 4));
+      ranked.push_back({word, frequencyScore(weight) - 256 * int(reading.penalty), weight, reading.kind});
+      record += 5 + word.size();
+    }
+  });
+  using Tokens = std::array<std::vector<Token>, 2>;
+  using Paths = std::array<std::vector<Sentence>, 2>;
+  std::vector<Paths> paths(query.size() + 1);
+  auto compose = [&](bool literal) {
+    paths[0][0] = {Sentence{}};
+    for (size_t start = 0; start < query.size(); ++start) {
+      if (paths[start][0].empty() && paths[start][1].empty()) continue;
+      std::vector<Tokens> tokens(query.size() + 1);
+      query.wordsFrom(start, false, literal, [&](size_t end, pinyin::Reading reading, pinyin::WordGroup group) {
+        if (start == 0 && end == query.size()) return;
+        unsigned used = 0;
+        for (auto record = group.begin; record != group.end && used < Beam; ++used) {
+          uint32_t weight = pinyin::read32(record);
+          const char* word = reinterpret_cast<const char*>(record + 4);
+          std::string_view text(word);
+          int score = frequencyScore(weight) - 256 * int(reading.penalty);
+          keepBest(tokens[end][reading.kind != pinyin::Exact], Token{word, score, reading.kind, reading.hasFull});
+          record += 5 + text.size();
         }
       });
+      for (size_t end = start + 1; end <= query.size(); ++end) {
+        for (const auto& group : tokens[end]) {
+          for (const auto& token : group) {
+            for (const auto& alternatives : paths[start]) {
+              for (const auto& prefix : alternatives) {
+                auto kind = std::max(token.kind, prefix.kind);
+                int score = prefix.score + token.score - (start ? 33 * 256 : 0);
+                auto& target = paths[end][kind != pinyin::Exact];
+                if (target.size() == Beam && score <= target.back().score) continue;
+                keepBest(target, Sentence{prefix.word + token.word, score, kind,
+                                          token.hasFull || prefix.hasFull});
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+  compose(true);
+  // Mixed cross-word decoding is a fallback. Preserve genuine word readings
+  // and literal sentence alternatives whenever they already cover the input.
+  if (ranked.empty() && paths.back()[0].empty()) {
+    paths.assign(query.size() + 1, {});
+    compose(false);
+  }
+  sentences_.reserve(2 * Beam);
+  for (auto& alternatives : paths.back()) {
+    for (auto& item : alternatives) {
+      if (!item.hasFull) continue;
+      sentences_.push_back(std::move(item.word));
+      ranked.push_back({sentences_.back(), item.score, 0, item.kind});
     }
   }
-  ranked.insert(ranked.end(), paths.back().begin(), paths.back().end());
-  auto preferenceFor = [&](const std::string& word) {
-    auto hit = learned_.find({spelling_, word});
-    return hit == learned_.end() ? 0.0 : 32 + std::log2(1.0 + hit->second);
-  };
-  for (auto& item : ranked) item.first += preferenceFor(item.second);
-  std::sort(ranked.begin(), ranked.end(), better);
-  std::set<std::string_view> seen;
-  for (const auto& item : ranked)
-    if (seen.insert(item.second).second)
-      candidates_.push_back(item.second);
 
-  // Full spellings (including explicit boundaries) retain their ordering.
-  // The flash group is already in weight order; only learned abbreviations
-  // need sorting. No per-keystroke full dictionary scan.
-  std::vector<Scored> promoted;
-  const auto memory = learned_.lower_bound({spelling_, ""});
-  const bool hasMemory = memory != learned_.end() && memory->first.first == spelling_;
-  size_t firstInitial = candidates_.size();
-  lookupInitials(flat, [&](Match m) {
-    if (!seen.insert(m.word).second) return;
-    std::string word(m.word);
-    double bonus = hasMemory ? preferenceFor(word) : 0;
-    if (bonus) promoted.emplace_back(std::log2(1.0 + m.weight) + bonus, std::move(word));
-    else candidates_.push_back(std::move(word));
-  });
-  std::sort(promoted.begin(), promoted.end(), better);
-  for (auto& item : promoted) candidates_.push_back(std::move(item.second));
-  std::rotate(candidates_.begin() + firstInitial, candidates_.end() - promoted.size(), candidates_.end());
+  // Look up only the small saved group for this literal spelling. Dictionary and
+  // owned sentence views live through sorting and subsequent page queries.
+  std::map<std::string_view, unsigned> preference;
+  for (auto it = learned_.lower_bound({spelling_, ""});
+       it != learned_.end() && it->first.first == spelling_; ++it)
+    preference.emplace(it->first.second, it->second);
+  for (auto& item : ranked) {
+    auto it = preference.find(item.word);
+    if (it == preference.end()) continue;
+    // A single deliberate initial/full selection retains the old behaviour.
+    // A completion or correction needs repeated choices to displace an exact reading.
+    item.preferred = it->second >= (item.kind <= pinyin::Initial ? 1u : 2u);
+    if (item.preferred) item.score += frequencyScore(it->second);
+  }
+  const bool shortCode = query.size() <= 3;
+  auto tier = [shortCode](const Choice& choice) {
+    if (shortCode && choice.kind >= pinyin::Typo) return 4;
+    if (choice.preferred) return 0;
+    if (shortCode && choice.kind == pinyin::Exact) return 1;
+    return 2;
+  };
+  auto better = [&](const Choice& a, const Choice& b) {
+    if (tier(a) != tier(b)) return tier(a) < tier(b);
+    if (a.score != b.score) return a.score > b.score;
+    if (a.weight != b.weight) return a.weight > b.weight;
+    return a.word < b.word;
+  };
+  std::sort(ranked.begin(), ranked.end(), better);
+  if (!shortCode && !ranked.empty() && !ranked.front().preferred) {
+    // Keep the best complete literal reading as the space-key default. Let
+    // frequent completions compete for the remaining places on the first page.
+    auto direct = std::find_if(ranked.begin(), ranked.end(),
+                               [](const Choice& c) { return c.kind == pinyin::Exact; });
+    if (direct != ranked.end()) std::rotate(ranked.begin(), direct, direct + 1);
+  }
+  // Flat open addressing avoids one allocation per homophone on short codes.
+  size_t slots = 1;
+  while (slots < 2 * ranked.size()) slots *= 2;
+  std::vector<std::string_view> seen(slots);
+  candidates_.reserve(ranked.size());
+  for (const auto& item : ranked) {
+    auto slot = std::hash<std::string_view>{}(item.word) & (slots - 1);
+    while (!seen[slot].empty() && seen[slot] != item.word)
+      slot = (slot + 1) & (slots - 1);
+    if (!seen[slot].empty()) continue;
+    seen[slot] = item.word;
+    if (candidates_.size() < PageSize) direct_[candidates_.size()] = item.kind <= pinyin::Initial;
+    candidates_.push_back(item.word);
+  }
+  total_ = candidates_.size();
 }
 bool Pinyin::key(int k, std::string& commit) {
   if ((k >= 'a' && k <= 'z') || (k == '\'' && !spelling_.empty())) {
@@ -312,21 +340,21 @@ bool Pinyin::key(int k, std::string& commit) {
     return true;
   }
   if (k == '-' || k == '=') {
-    ensureCandidates();
+    auto count = candidateCount();
     auto oldPage = first_;
     if (k == '-' && first_ >= PageSize)
       first_ -= PageSize;
-    if (k == '=' && first_ + PageSize < candidates_.size())
+    if (k == '=' && first_ + PageSize < count)
       first_ += PageSize;
     if (oldPage != first_)
       ++revision_;
     return true;
   }
   if (k == ' ' || (k >= '1' && k <= '5')) {
-    ensureCandidates();
     size_t index = first_ + (k == ' ' ? 0 : k - '1');
-    if (index < candidates_.size()) {
-      commit = candidates_[index];
+    auto word = candidate(index);
+    if (!word.empty()) {
+      commit = word;
       learn(commit);
       reset();
     }

@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "fold_input.h"
 #include "ime_bar.h"
 #include "caret_pixels.h"
@@ -84,7 +85,29 @@ bool resetPreferences() {
 void deviceAcceptance(fold::Module& module) {
   using namespace fold;
   char root[64];
-  snprintf(root, sizeof(root), "/storage/test-%08lx", (unsigned long)esp_random());
+  uint32_t fixture = esp_random();
+  nvs_handle_t resume;
+  bool restarting = false;
+  if (nvs_open("FoldTest", NVS_READONLY, &resume) == ESP_OK) {
+    restarting = nvs_get_u32(resume, "imeReboot", &fixture) == ESP_OK;
+    nvs_close(resume);
+  }
+  snprintf(root, sizeof(root), "/storage/test-%08lx", (unsigned long)fixture);
+  if (restarting) {
+    Store files(root);
+    auto first = [&](const char* spelling, const char* expected) {
+      Pinyin ime(files);
+      std::string commit;
+      for (char key : std::string_view(spelling)) ime.key(key, commit);
+      return ime.candidate(0) == expected;
+    };
+    bool learned = first("zenmeya", "怎么样") && first("hh", "很好");
+    bool cleaned = clearFixture(files, "/") && resetPreferences();
+    ESP_LOGI("acceptance", "%s Learned mixed and initial choices after device restart", learned ? "PASS" : "FAIL");
+    ESP_LOGI("acceptance", "%s Fixture cleanup", cleaned ? "PASS" : "FAIL");
+    ESP_LOGI("acceptance", "RESULT %s", learned && cleaned ? "PASS" : "FAIL");
+    return;
+  }
   if (mkdir(root, 0700) != 0 || !resetPreferences()) {
     ESP_LOGE("acceptance", "Fixture initialization failed");
     return;
@@ -200,7 +223,7 @@ void deviceAcceptance(fold::Module& module) {
     send("zhonghuarenmingongheguo");
     draw("Two rows of sentence candidates");
     const auto& longWords = os.ime().candidates();
-    verify(longWords.size() == 5 && longWords[0] == "中华人民共和国" &&
+    verify(longWords.size() >= 5 && longWords[0] == "中华人民共和国" &&
                glyphsMatch(os.screen(), longWords[0], 908, 2) &&
                glyphsMatch(os.screen(), longWords[2], 970, 2),
            "Complete seven-character choices on both rows");
@@ -378,6 +401,19 @@ void deviceAcceptance(fold::Module& module) {
       os.key(PM_PAGE_DOWN);
       os.key(PM_PAGE_DOWN);
     });
+    for (int trial = 0; drawn && trial < 12; ++trial) {
+      for (const char* code : {"nihao", "hh", "zenmy", "zenmeyagn"}) {
+        drawn &= draw(code, [&] {
+          int64_t start = esp_timer_get_time();
+          for (char c : std::string_view(code)) os.key(c);
+          auto count = os.ime().candidateCount();
+          for (size_t i = 0; i < std::min(count, Pinyin::PageSize); ++i) os.ime().candidate(i);
+          ESP_LOGI("ime_bench", "%s ready=%lld us count=%u", code,
+                   esp_timer_get_time() - start, unsigned(count));
+        });
+        drawn &= draw("cancel", [&] { os.key(PM_ESCAPE); });
+      }
+    }
     for (int i = 0; drawn && i < 12; ++i) {
       drawn = draw("insert", [&] { os.commitText("界"); }) &&
               draw("delete", [&] { os.key(PM_BACKSPACE); }) &&
@@ -499,10 +535,10 @@ void deviceAcceptance(fold::Module& module) {
     std::string data;
     ESP_LOGI("acceptance", "Peak observed UART backlog %u bytes", (unsigned)peakBacklog);
     verify(finished && !presenter.busy() && !expected.empty() && files.read("/usb.md", data) &&
-               data == "你好重庆西安𬺓" + expected,
+               data == "你好重庆西安𬺓怎么样怎么样怎么呀" + expected,
            "USB writing during A2");
-    verify(files.read("/应用便笺.txt", data) && data == "重庆𬺓你好西安", "USB to Xtensa ELF");
-    verify(files.read("/sys/tasks.txt", data) && data.find("重庆|") != data.npos, "USB task entry");
+    verify(files.read("/应用便笺.txt", data) && data == "重庆𬺓你好怎么样", "USB to Xtensa ELF");
+    verify(files.read("/sys/tasks.txt", data) && data.find("怎么样|") != data.npos, "USB task entry");
   }
   {
     const std::string todo = "- [x] 发送会议纪要𬺓\r\n";
@@ -528,12 +564,50 @@ void deviceAcceptance(fold::Module& module) {
     std::string saved;
     verify(done && !presenter.failed() && files.read("/a.md", saved) && saved == bom + "保留",
            "Framed Shift-Down cut preserves BOM and Markdown source");
-    verify(files.read("/b.md", saved) && saved == "目标\n" + todo + "你好AI会议𬺓",
+    verify(files.read("/b.md", saved) && saved == "目标\n" + todo + "怎么样AI会议𬺓",
            "Cross-document paste, mark, cancel, replace, undo, redo and UTF-8");
   }
-  bool cleaned = clearFixture(files, "/") && resetPreferences();
-  verify(cleaned, "Fixture cleanup");
+  // Reopen the decoder on the actual FAT volume with a fresh object.
+  auto spell = [](Pinyin& ime, const char* keys) {
+    ime.reset();
+    std::string commit;
+    for (char k : std::string_view(keys)) ime.key(k, commit);
+  };
+  {
+    Pinyin ime(files);
+    std::string commit;
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+      spell(ime, "zenmeya");
+      const auto& choices = ime.candidates();
+      auto end = choices.begin() + std::min(choices.size(), Pinyin::PageSize);
+      auto choice = std::find(choices.begin(), end, "怎么样");
+      bool available = choice != end && choices.front() == "怎么呀";
+      verify(available, attempt == 1 ? "Literal default and common completion on page one"
+                                     : "One correction choice retains literal default");
+      if (available) ime.key('1' + int(choice - choices.begin()), commit);
+    }
+    spell(ime, "zenmeya");
+    verify(!ime.candidates().empty() && ime.candidates()[0] == "怎么样", "Repeated completion promoted");
+    ime.serviceLearning(UINT64_MAX, true);
+  }
+  {
+    Pinyin ime(files);
+    spell(ime, "zenmeya");
+    verify(!ime.candidates().empty() && ime.candidates()[0] == "怎么样", "Learned completion reopened from FAT");
+    spell(ime, "hh");
+    verify(!ime.candidates().empty() && ime.candidates()[0] == "很好", "Prior independent initials preference retained");
+  }
   ESP_LOGI("acceptance", "Minimum internal heap: %u bytes",
            unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+  if (ok && nvs_open("FoldTest", NVS_READWRITE, &resume) == ESP_OK) {
+    bool ready = nvs_set_u32(resume, "imeReboot", fixture) == ESP_OK && nvs_commit(resume) == ESP_OK;
+    nvs_close(resume);
+    if (ready) {
+      ESP_LOGI("acceptance", "Restarting for persisted learning check");
+      esp_restart();
+    }
+  }
+  ok = false;
+  verify(clearFixture(files, "/") && resetPreferences(), "Fixture cleanup");
   ESP_LOGI("acceptance", "RESULT %s", ok ? "PASS" : "FAIL");
 }

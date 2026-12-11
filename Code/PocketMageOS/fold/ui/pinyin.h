@@ -1,6 +1,7 @@
 #pragma once
 #include <pthread.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -22,10 +23,17 @@ class Pinyin {
   const std::string& spelling() const {
     return spelling_;
   }
-  const std::vector<std::string>& candidates() const {
-    ensureCandidates();
+  const std::vector<std::string_view>& candidates() const {
+    ensureCandidates(true);
     return candidates_;
   }
+  size_t candidateCount() const {
+    ensureCandidates(false);
+    return total_;
+  }
+  std::string_view candidate(size_t index) const;
+  // Used to build the read-only first page with an empty user dictionary.
+  bool directChoice(size_t index) const { return direct_.at(index); }
   unsigned revision() const {
     return revision_;
   }
@@ -35,7 +43,8 @@ class Pinyin {
 
  private:
   void spellingChanged();
-  void ensureCandidates() const;
+  void ensureCandidates(bool all) const;
+  bool loadFirstPage() const;
   void learn(const std::string& word);
   std::string serialize() const;
   static void* writeSnapshot(void* instance);
@@ -48,8 +57,13 @@ class Pinyin {
   bool success_ = false;
   std::string snapshot_;
   std::string spelling_;
+  mutable size_t total_ = 0;
+  mutable std::array<bool, PageSize> direct_{};
   mutable bool candidatesDirty_ = false;
-  mutable std::vector<std::string> candidates_;
+  mutable std::vector<std::string_view> candidates_;
+  // Dictionary words stay in flash. Only sentences assembled for this
+  // composition need their own backing strings.
+  mutable std::vector<std::string> sentences_;
   std::map<std::pair<std::string, std::string>, unsigned> learned_;
   size_t first_ = 0;
   unsigned revision_ = 0;

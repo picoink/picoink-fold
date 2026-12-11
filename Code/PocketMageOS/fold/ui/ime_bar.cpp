@@ -52,9 +52,9 @@ std::string shortenWord(std::string_view word, int pixels, int scale) {
 ImeBar::ImeBar(const Pinyin& ime, int writingScale)
     : ime_(ime), scale_(std::clamp(writingScale, 2, 3)) {
   if (ime.spelling().empty()) return;
-  const auto& candidates = ime.candidates();
-  for (size_t i = ime.first(); i < candidates.size() && count_ < int(words_.size()); ++i) {
-    words_[count_++] = candidates[i];
+  auto total = ime.candidateCount();
+  for (size_t i = ime.first(); i < total && count_ < int(words_.size()); ++i) {
+    words_[count_++] = ime.candidate(i);
   }
   // Prefer the writing size. For a dense page, 48 px often keeps every
   // candidate legible in full, even when seven-character words fill both rows.
@@ -107,7 +107,7 @@ void ImeBar::paint(Canvas& canvas, bool chinese) const {
   std::string guide;
   if (count_) {
     guide = chinese ? "空格选首项" : "Space selects first";
-    auto pages = (ime_.candidates().size() + Pinyin::PageSize - 1) / Pinyin::PageSize;
+    auto pages = (ime_.candidateCount() + Pinyin::PageSize - 1) / Pinyin::PageSize;
     if (pages > 1) {
       auto page = ime_.first() / Pinyin::PageSize + 1;
       guide += "    ";

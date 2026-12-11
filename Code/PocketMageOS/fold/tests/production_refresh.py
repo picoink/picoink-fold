@@ -7,11 +7,12 @@ import argparse
 from pathlib import Path
 import re
 import time
+import uuid
 
 import serial
 
 
-def check(port, log, text_size=48):
+def check(port, log, text_size=48, mixed_document=False):
     started = time.monotonic()
     current_page = None
     full_scans = 0
@@ -174,6 +175,44 @@ def check(port, log, text_size=48):
             until(r'Page Home,')
             until(r'A2 pass=0 ')
         observe(time.monotonic() + 1)
+        if mixed_document:
+            # A unique visible file lets the owner reopen the verified sample.
+            # The firmware's Wrench terminal can compare the actual FAT bytes.
+            path = f"/混拼验收-{uuid.uuid4().hex[:8]}.md"
+            enter_app("term", "Terminal")
+            enter_app("edit " + path, "TXT")
+            if was_latin:
+                edit(b'\x07')
+            for code in (b'zenmy', b'zenmeyagn', b'zenmeya'):
+                edit(code)
+                edit(b' ')
+            edit(b'hh')
+            edit(b'=')
+            edit(b'\x1b')
+            edit(b"xi'an ")
+            edit(b'\x13')
+            if was_latin:
+                edit(b'\x07')
+            uart.write(b'\x1b')
+            until(r'Page Home,')
+            until(r'A2 pass=0 ')
+            enter_app(path, "TXT")
+            uart.write(b'\x1b')
+            until(r'Page Home,')
+            until(r'A2 pass=0 ')
+            enter_app("term", "Terminal")
+            expected = "怎么样怎么样怎么呀西安"
+            test = f'brew if(readFile("{path}")=="{expected}"){{inkBackground(0);updateInk();}}'
+            # An exact match opens the script canvas. Only the first Esc is
+            # consumed by the canvas. A failed comparison returns straight home.
+            edit(test.encode() + b'\r')
+            edit(b'\x1b')
+            if current_page != 'Terminal':
+                raise RuntimeError('Production document did not match expected UTF-8 bytes')
+            uart.write(b'\x1b')
+            until(r'Page Home,')
+            until(r'A2 pass=0 ')
+            record(f'TEST saved, reopened and verified {path} = {expected}')
         record(f'PASS initial_full={full_scans} app_entry={entry_scans} automatic_full={cleanups} page=Home')
 
 
@@ -181,7 +220,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('port')
     parser.add_argument('--text-size', type=int, choices=(48, 72), default=48)
+    parser.add_argument('--mixed-document', action='store_true', help='save and verify a unique mixed-Pinyin Markdown document')
     parser.add_argument('--log', type=Path, required=True)
     args = parser.parse_args()
     with args.log.open('x', encoding='utf-8') as output:
-        check(args.port, output, args.text_size)
+        check(args.port, output, args.text_size, args.mixed_document)
