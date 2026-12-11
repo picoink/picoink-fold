@@ -13,6 +13,7 @@ import serial
 
 def check(port, log, text_size=48):
     started = time.monotonic()
+    current_page = None
     full_scans = 0
     cleanups = 0
     entry_scans = 0
@@ -32,13 +33,15 @@ def check(port, log, text_size=48):
             log.flush()
 
         def receive():
-            nonlocal full_scans, cleanups, entry_scans, entry_pending
+            nonlocal full_scans, cleanups, entry_scans, entry_pending, current_page
             line = uart.readline().decode(errors='replace').strip()
             if line:
                 record(line)
             if any(tag in line for tag in ('Panel unverified', ' err=', 'Guru Meditation',
                                            'abort() was called', 'A2 pass=2 ', 'A2 pass=3 ')):
                 raise RuntimeError(line)
+            if match := re.search(r'fold: Page ([^,]+),', line):
+                current_page = match[1]
             if 'A2 pass=1 ' in line:
                 full_scans += 1
                 if full_scans > 1:
@@ -48,7 +51,7 @@ def check(port, log, text_size=48):
                 if not permit_cleanup or cleanups != 1:
                     raise RuntimeError('Unexpected automatic cleanup: ' + line)
             if 'app entry cleanup transitions=' in line:
-                if not expect_entry or entry_pending or entry_scans or 'mode=GC16' not in line:
+                if not expect_entry or entry_pending or 'mode=GC16' not in line:
                     raise RuntimeError('Unexpected app-entry cleanup: ' + line)
                 entry_pending = True
             if 'A2 pass=4 ' in line:
@@ -77,23 +80,47 @@ def check(port, log, text_size=48):
             until(r'A2 pass=0 frames=\d+ rows=1072 ')
             return sent
 
+        def enter_app(command, page):
+            nonlocal expect_entry
+            before = entry_scans
+            expect_entry = True
+            uart.write((command + "\r").encode())
+            until("Page " + page + ",")
+            until(r'A2 pass=4 frames=\d+ rows=1072 ')
+            if entry_scans != before + 1:
+                raise RuntimeError(f'Missing verified cleanup entering {page}')
+            expect_entry = False
+
         uart.rts = True
         time.sleep(.12)
         uart.rts = False
         until(r'Board: original EPDiy V7')
         until(f'Page Home, writing size {text_size} px')
         until(r'A2 pass=1 frames=\d+ rows=1072 ')
-        expect_entry = True
-        uart.write(b'txt\r')
-        until(r'Page TXT,')
-        until(r'A2 pass=4 frames=\d+ rows=1072 ')
-        if entry_scans != 1:
-            raise RuntimeError('Missing verified app-entry cleanup')
-        expect_entry = False
+        enter_app("txt", "TXT")
         baseline = time.monotonic()
+        # Probe the saved input mode using two Esc presses. With composition,
+        # the second Esc leaves the blank document. With Latin input it closes
+        # the unsaved prompt, leaving just the test's single "h" in TXT.
+        edit(b'h')
+        edit(b'\x1b')
+        edit(b'\x1b')
+        was_latin = current_page == 'TXT'
+        if was_latin:
+            edit(b'\x7f')
+            edit(b'\x07')
+        elif current_page == 'Home':
+            enter_app("txt", "TXT")
+            baseline = time.monotonic()
+        else:
+            raise RuntimeError('Unexpected page after probing input mode: ' + str(current_page))
+        record(f'TEST saved input mode {"Latin" if was_latin else "Pinyin"}')
         # Exercise open, page and cancel through the production USB input handler.
         for keys in (b'h', b'h', b'=', b'-', b'\x1b'):
             edit(keys)
+        if was_latin:
+            edit(b'\x07')
+        record('TEST hh opened, paged and cancelled; original input mode restored')
         body = '会议记录重庆阅读编辑简体中文标点和清晰笔画'
         sample = '# 会议记录\r' + '\r'.join([body] * 14)
         edit(sample.encode())
@@ -132,6 +159,16 @@ def check(port, log, text_size=48):
         until(r'Page Home,')
         until(r'A2 pass=0 ')
         observe(time.monotonic() + 3.5)
+        for command, page in (("file", "FileWiz"), ("settings", "Settings"), ("tasks", "Tasks"),
+                              ("cal", "Calendar"), ("journal", "Journal"), ("dict", "Lexicon"),
+                              ("term", "Terminal"), ("loader", "App Loader")):
+            enter_app(command, page)
+            if page == "Lexicon":
+                edit(b'\x1b')  # Dismiss the lookup prompt.
+            uart.write(b'\x1b')
+            until(r'Page Home,')
+            until(r'A2 pass=0 ')
+        observe(time.monotonic() + 1)
         record(f'PASS initial_full={full_scans} app_entry={entry_scans} automatic_full={cleanups} page=Home')
 
 
