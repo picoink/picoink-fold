@@ -10,7 +10,7 @@ using namespace fold;
 namespace fs = std::filesystem;
 namespace {
 bool completed, result = true, needsSettle, settling;
-unsigned submits, failures;
+unsigned submits, failures, entries;
 std::vector<uint8_t> bitmap;
 const uint8_t *flight;
 void check(bool ok, const char *reason) {
@@ -27,6 +27,7 @@ void Presenter::dispatch() {
   busy_ = true;
   settling = settle_;
   ++submits;
+  if (appChange_ && !settle_) ++entries;
   flight = pixels_;
   bitmap.assign(pixels_, pixels_ + Height * Stride);
 }
@@ -98,6 +99,7 @@ int main() {
     check(submits == 1, "stale targets queued");
     finish();
     verify();
+    check(entries == 1, "entering TXT must condition the screen once");
     key(PM_ESCAPE);
     text("𬺓\n跨行");
     key(PM_LEFT);
@@ -105,6 +107,7 @@ int main() {
     finish();
     verify();
     finish();
+    check(entries == 1, "editing scheduled another app-entry cleanup");
     unsigned quiet = submits;
     now += 65000000;
     poll(false);

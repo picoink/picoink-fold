@@ -43,6 +43,8 @@ void Presenter::worker(void* instance) {
       break;
     if (p.settle_) {
       p.ok_ = fold_panel_settle(p.stamp_);
+    } else if (p.appChange_) {
+      p.ok_ = fold_panel_enter_app(p.pixels_, p.stamp_);
     } else {
       fold_panel_track_edits(p.writing_);
       p.ok_ = fold_panel_update(p.pixels_, p.rows_.data(), p.full_, p.stamp_);

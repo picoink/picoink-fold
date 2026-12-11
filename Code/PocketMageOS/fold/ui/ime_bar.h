@@ -7,6 +7,7 @@ namespace fold {
 // The same geometry reserves writing space and paints the system candidate bar.
 class ImeBar {
  public:
+  static constexpr int StatusTop = Height - 74;
   static constexpr int IdleTop = Height - 136;
   ImeBar(const Pinyin& ime, int writingScale);
   int top() const { return top_; }

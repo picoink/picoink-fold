@@ -11,6 +11,8 @@
   "distinct_characters": 8183,
   "supplementary_characters": 205,
   "words": 85786,
-  "bytes": 2621434,
-  "sha256": "927191a05207623e0a5a23e924a633f56d1cccafb7ef486cfb76746b7bd76ef2"
+  "format": "FPI2",
+  "initial_groups": 25443,
+  "bytes": 2535760,
+  "sha256": "67ec6cea53d1ac96926001577b68e4b6dd45a9bfc136f8359957e9b07dacac0d"
 }

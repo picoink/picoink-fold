@@ -273,6 +273,29 @@ class Workflow(unittest.TestCase):
         self.key("save")
         self.assertEqual(note.read_text(), expected.replace("𬺓", ""))
 
+    def test_initials_and_full_pinyin(self):
+        self.enter("txt")
+        singles = self.key("h")["candidates"]
+        self.assertEqual(len(singles), 5)
+        self.assertTrue(all(len(word) == 1 for word in singles))
+        self.assertIn("好", singles)
+        self.key(str(singles.index("好") + 1))
+        for code in ("h'h", "hh"):
+            self.assertEqual(self.cmd("serial", text=code)["candidates"][1], "很好")
+            if code == "hh":
+                self.key("2")
+            else:
+                self.key("escape")
+        self.assertEqual(self.cmd("serial", text="henhao")["candidates"][0], "很好")
+        self.key("space")
+        self.key("save")
+        self.key("enter")
+        self.assertEqual((self.root / "flash/note.md").read_text(), "好很好很好")
+        self.client.close()
+        self.start()
+        self.enter("txt")
+        self.assertEqual(self.cmd("serial", text="hh")["candidates"][0], "很好")
+
     def test_ime_learning_and_language(self):
         self.enter("txt")
         first = self.cmd("serial", text="shi")["candidates"]

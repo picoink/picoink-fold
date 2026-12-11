@@ -25,7 +25,6 @@ enum class Page {
   Lock,
   External
 };
-class ImeBar;
 class System {
  public:
   System(Store& volume, Module& module);
@@ -70,7 +69,7 @@ class System {
   std::string status() const {
     return message_;
   }
-  bool dirty = true, refresh = true;
+  bool dirty = true, refresh = true, appRefresh = false;
 
  private:
   using Submit = std::function<void(const std::string&)>;
@@ -92,7 +91,7 @@ class System {
   int taskField_ = -1;
   void selectTaskField(int index);
   void saveTask();
-  void paintTaskForm();
+  void paintTaskForm(int bottom);
   int listTop() const;
   int listPitch() const;
   int visibleItems() const;
@@ -101,7 +100,7 @@ class System {
   void changeSize();
   std::string positionKey() const;
   std::string label(std::string_view text) const;
-  void paintIme(const ImeBar& bar);
+  void paintInputMode();
   int paintedBarTop_ = Height;
   Page page_ = Page::Home;
   Editor editor_;

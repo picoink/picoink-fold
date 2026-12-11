@@ -41,6 +41,7 @@ bool fold_a2_present(FoldA2Frame* frame, const uint8_t* image, const bool* damag
 // Ordinary A2 edits carry no post-edit waveform. A full quality pass becomes
 // eligible only after three panel-equivalents of real black/white transitions.
 bool fold_a2_cleanup_due(const FoldA2Frame* frame);
+bool fold_a2_condition(FoldA2Frame* frame, const FoldPanelIo* io, bool has_gc16);
 bool fold_a2_settle(FoldA2Frame* frame, const FoldPanelIo* io, bool has_gc16);
 
 #ifdef __cplusplus

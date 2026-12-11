@@ -18,9 +18,14 @@ uint32_t number(const unsigned char* p) {
   std::memcpy(&v, p, 4);
   return v;
 }
-const char* record(size_t i) {
-  auto count = number(fold_rime);
-  return reinterpret_cast<const char*>(fold_rime + 4 + 4 * count + number(fold_rime + 4 + 4 * i));
+constexpr unsigned InitialBlock = 32;
+size_t entryCount() { return number(fold_rime + 4); }
+const char* indexedRecord(size_t slot) {
+  const auto* index = fold_rime + 8;
+  auto n = entryCount();
+  auto* offset = index + 3 * slot;
+  size_t value = offset[0] | (unsigned(offset[1]) << 8) | (unsigned(offset[2]) << 16);
+  return reinterpret_cast<const char*>(index + 3 * (n + (n + InitialBlock - 1) / InitialBlock) + value);
 }
 int compare(const char* reading, std::string_view key) {
   for (char c : key) {
@@ -39,16 +44,16 @@ struct Match {
 // The index is sorted by unseparated spelling. A typed apostrophe must land
 // on an actual syllable boundary in the matched entry (or between entries).
 template <class Fn> void lookup(std::string_view key, uint64_t breaks, Fn accept) {
-  size_t lo = 0, hi = number(fold_rime);
+  size_t lo = 0, hi = entryCount();
   while (lo < hi) {
     size_t mid = (lo + hi) / 2;
-    if (compare(record(mid), key) < 0)
+    if (compare(indexedRecord(mid), key) < 0)
       lo = mid + 1;
     else
       hi = mid;
   }
-  for (size_t i = lo; i < number(fold_rime); ++i) {
-    const char* reading = record(i);
+  for (size_t i = lo; i < entryCount(); ++i) {
+    const char* reading = indexedRecord(i);
     if (compare(reading, key) != 0)
       break;
     uint64_t boundaries = 1;
@@ -64,6 +69,35 @@ template <class Fn> void lookup(std::string_view key, uint64_t breaks, Fn accept
     std::string_view word(reading + 1);
     accept(
         Match{word, number(reinterpret_cast<const unsigned char*>(word.data() + word.size() + 1))});
+  }
+}
+int compareInitials(const char* reading, std::string_view key) {
+  for (char initial : key) {
+    if (*reading != initial) return int(*reading) - int(initial);
+    while (*reading && *reading != '\'') ++reading;
+    if (*reading) ++reading;
+  }
+  return *reading;
+}
+
+// Each directory slot samples 32 contiguous records in initials order. Start
+// before the first equal sample so matches spanning block boundaries survive.
+template <class Fn> void lookupInitials(std::string_view key, Fn accept) {
+  size_t n = entryCount(), lo = 0, hi = (n + InitialBlock - 1) / InitialBlock;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (compareInitials(indexedRecord(n + mid), key) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  size_t block = lo ? lo - 1 : 0;
+  const char* reading = indexedRecord(n + block);
+  for (size_t i = block * InitialBlock; i < n; ++i) {
+    int order = compareInitials(reading, key);
+    if (order > 0) break;
+    const char* word = reading + strlen(reading) + 1;
+    auto weight = reinterpret_cast<const uint8_t*>(word + strlen(word) + 1);
+    if (!order) accept(Match{word, number(weight)});
+    reading = reinterpret_cast<const char*>(weight + 4);
   }
 }
 constexpr char memoryPath[] = "/sys/ime-frequency.tsv";
@@ -224,16 +258,34 @@ void Pinyin::ensureCandidates() const {
     }
   }
   ranked.insert(ranked.end(), paths.back().begin(), paths.back().end());
-  for (auto& item : ranked) {
-    auto hit = learned_.find({spelling_, item.second});
-    if (hit != learned_.end())
-      item.first += 32 + std::log2(1.0 + hit->second);
-  }
+  auto preferenceFor = [&](const std::string& word) {
+    auto hit = learned_.find({spelling_, word});
+    return hit == learned_.end() ? 0.0 : 32 + std::log2(1.0 + hit->second);
+  };
+  for (auto& item : ranked) item.first += preferenceFor(item.second);
   std::sort(ranked.begin(), ranked.end(), better);
   std::set<std::string_view> seen;
   for (const auto& item : ranked)
     if (seen.insert(item.second).second)
       candidates_.push_back(item.second);
+
+  // Full spellings (including explicit boundaries) retain their ordering.
+  // The flash group is already in weight order; only learned abbreviations
+  // need sorting. No per-keystroke full dictionary scan.
+  std::vector<Scored> promoted;
+  const auto memory = learned_.lower_bound({spelling_, ""});
+  const bool hasMemory = memory != learned_.end() && memory->first.first == spelling_;
+  size_t firstInitial = candidates_.size();
+  lookupInitials(flat, [&](Match m) {
+    if (!seen.insert(m.word).second) return;
+    std::string word(m.word);
+    double bonus = hasMemory ? preferenceFor(word) : 0;
+    if (bonus) promoted.emplace_back(std::log2(1.0 + m.weight) + bonus, std::move(word));
+    else candidates_.push_back(std::move(word));
+  });
+  std::sort(promoted.begin(), promoted.end(), better);
+  for (auto& item : promoted) candidates_.push_back(std::move(item.second));
+  std::rotate(candidates_.begin() + firstInitial, candidates_.end() - promoted.size(), candidates_.end());
 }
 bool Pinyin::key(int k, std::string& commit) {
   if ((k >= 'a' && k <= 'z') || (k == '\'' && !spelling_.empty())) {

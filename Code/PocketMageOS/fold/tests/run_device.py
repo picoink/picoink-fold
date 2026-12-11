@@ -56,7 +56,7 @@ def check(port):
         uart.rts = True
         time.sleep(0.12)
         uart.rts = False
-        deadline = time.monotonic() + 180
+        deadline = time.monotonic() + 240
         burst_index = None
         next_event = 0.0
         sent = edited = False

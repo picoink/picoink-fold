@@ -165,6 +165,11 @@ int main() {
     CHECK(fold_a2_settle(&frame, &io, gc) == success);
     CHECK(scans.size() == outcomes.size() && !powered && begins == ends);
   };
+  outcomes = {FOLD_SCAN_OK};
+  scans.clear();
+  CHECK(fold_a2_condition(&frame, &io, true));
+  CHECK(scans.size() == 1 && !frame.transitions && shown == desired && !powered);
+  settle(true, {});
   // Every real reversal counts even if the text returns to its initial state.
   // Re-submitting the same frame or an undamaged row must never accumulate wear.
   const unsigned threshold = frame.width * frame.height * 3;

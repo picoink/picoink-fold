@@ -119,6 +119,13 @@ bool fold_a2_present(FoldA2Frame* f, const uint8_t* image, const bool* damage, b
 bool fold_a2_settle(FoldA2Frame* f, const FoldPanelIo* io, bool has_gc16) {
   if (!fold_a2_cleanup_due(f))
     return f->synchronized;
+  return fold_a2_condition(f, io, has_gc16);
+}
+
+// Use the verified target for every pixel, even unchanged whites left by the prior app.
+bool fold_a2_condition(FoldA2Frame* f, const FoldPanelIo* io, bool has_gc16) {
+  if (!f->synchronized)
+    return false;
   for (int y = 0; y < f->height; ++y)
     f->dirty[y] = true;
   if (has_gc16)

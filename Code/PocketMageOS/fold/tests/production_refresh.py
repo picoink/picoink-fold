@@ -15,6 +15,9 @@ def check(port, log, text_size=48):
     started = time.monotonic()
     full_scans = 0
     cleanups = 0
+    entry_scans = 0
+    expect_entry = False
+    entry_pending = False
     permit_cleanup = False
 
     with serial.Serial() as uart:
@@ -29,7 +32,7 @@ def check(port, log, text_size=48):
             log.flush()
 
         def receive():
-            nonlocal full_scans, cleanups
+            nonlocal full_scans, cleanups, entry_scans, entry_pending
             line = uart.readline().decode(errors='replace').strip()
             if line:
                 record(line)
@@ -44,8 +47,16 @@ def check(port, log, text_size=48):
                 cleanups += 1
                 if not permit_cleanup or cleanups != 1:
                     raise RuntimeError('Unexpected automatic cleanup: ' + line)
-            if 'A2 pass=4 ' in line and not permit_cleanup:
-                raise RuntimeError('Unexpected GC16 waveform: ' + line)
+            if 'app entry cleanup transitions=' in line:
+                if not expect_entry or entry_pending or entry_scans or 'mode=GC16' not in line:
+                    raise RuntimeError('Unexpected app-entry cleanup: ' + line)
+                entry_pending = True
+            if 'A2 pass=4 ' in line:
+                if entry_pending:
+                    entry_pending = False
+                    entry_scans += 1
+                elif not permit_cleanup:
+                    raise RuntimeError('Unexpected GC16 waveform: ' + line)
             return line
 
         def until(pattern, timeout=12):
@@ -72,10 +83,17 @@ def check(port, log, text_size=48):
         until(r'Board: original EPDiy V7')
         until(f'Page Home, writing size {text_size} px')
         until(r'A2 pass=1 frames=\d+ rows=1072 ')
-        baseline = time.monotonic()
+        expect_entry = True
         uart.write(b'txt\r')
         until(r'Page TXT,')
-        until(r'A2 pass=0 ')
+        until(r'A2 pass=4 frames=\d+ rows=1072 ')
+        if entry_scans != 1:
+            raise RuntimeError('Missing verified app-entry cleanup')
+        expect_entry = False
+        baseline = time.monotonic()
+        # Exercise open, page and cancel through the production USB input handler.
+        for keys in (b'h', b'h', b'=', b'-', b'\x1b'):
+            edit(keys)
         body = '会议记录重庆阅读编辑简体中文标点和清晰笔画'
         sample = '# 会议记录\r' + '\r'.join([body] * 14)
         edit(sample.encode())
@@ -114,7 +132,7 @@ def check(port, log, text_size=48):
         until(r'Page Home,')
         until(r'A2 pass=0 ')
         observe(time.monotonic() + 3.5)
-        record(f'PASS initial_full={full_scans} automatic_full={cleanups} page=Home')
+        record(f'PASS initial_full={full_scans} app_entry={entry_scans} automatic_full={cleanups} page=Home')
 
 
 if __name__ == '__main__':

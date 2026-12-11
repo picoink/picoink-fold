@@ -199,21 +199,32 @@ bool fold_panel_needs_settle(void) {
   return fold_a2_cleanup_due(&frame);
 }
 
-bool fold_panel_settle(int64_t now) {
-  if (!fold_panel_needs_settle())
-    return frame.synchronized;
+static bool condition(int64_t now, const char* reason) {
   batch_started = now;
   typing = false;
   settling = true;
   ESP_LOGI(
-      "fold", "full cleanup transitions=%u mode=%s phases=%d", (unsigned)frame.transitions,
+      "fold", "%s cleanup transitions=%u mode=%s phases=%d", reason, (unsigned)frame.transitions,
       profile->quality_count ? "GC16" : "INIT+A2",
       profile->quality_count ? profile->quality_count : profile->init_count + profile->edit_count);
-  bool ok = fold_a2_settle(&frame, &io, profile->quality_count > 0);
+  bool ok = fold_a2_condition(&frame, &io, profile->quality_count > 0);
   settling = false;
   if (!ok)
     fold_panel_release();
   return ok;
+}
+
+bool fold_panel_settle(int64_t now) {
+  return fold_panel_needs_settle() ? condition(now, "full") : frame.synchronized;
+}
+
+bool fold_panel_enter_app(const uint8_t* image, int64_t now) {
+  typing = false;
+  if (!frame.synchronized)
+    return fold_panel_update(image, NULL, true, now);
+  if (!fold_panel_update(image, NULL, false, now))
+    return false;
+  return condition(now, "app entry");
 }
 
 void fold_panel_track_edits(bool eligible) {

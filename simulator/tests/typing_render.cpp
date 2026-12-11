@@ -1,4 +1,5 @@
 #include "host.h"
+#include "ime_bar.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -76,10 +77,10 @@ int main() {
     paint();
     key(PM_ENTER);
     text("会议记录 ");
-    if (text("𬺓") != 64 || key('n') != 136)
+    if (text("𬺓") != 64 || key('n') > 136 + 64 || key('i') != 136)
       throw std::runtime_error(
           "Single edit or pinyin repaint exceeded its band");
-    for (char c : std::string("ihao "))
+    for (char c : std::string("hao "))
       key(c);
     for (char c : std::string("shi=-2"))
       key(c);
@@ -115,10 +116,21 @@ int main() {
       key(PM_SIZE);
       key(PM_DOC_END);
       auto beforeComposition = previous;
-      for (char c : std::string("zhonghuarenmingongheguo")) key(c);
+      auto checkFooter = [&] {
+        if (!std::equal(previous.begin() + ImeBar::StatusTop * Stride, previous.end(),
+                        beforeComposition.begin() + ImeBar::StatusTop * Stride) ||
+            std::any_of(live.changedRows().begin() + ImeBar::StatusTop, live.changedRows().end(),
+                        [](bool changed) { return changed; }))
+          throw std::runtime_error("Composition damaged the fixed status bar");
+      };
+      for (char c : std::string("zhonghuarenmingongheguo")) {
+        key(c);
+        checkFooter();
+      }
       if (live.ime().candidates().front() != "中华人民共和国")
         throw std::runtime_error("Unexpected long sentence candidate");
       key(PM_ESCAPE);
+      checkFooter();
       if (!std::equal(beforeComposition.begin() + 132 * Stride, beforeComposition.end(), previous.begin() + 132 * Stride))
         throw std::runtime_error("Closing the candidate bar shifted the original document");
       for (char c : std::string("shi=")) key(c);

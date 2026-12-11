@@ -1,4 +1,4 @@
-"""Generate the flash-resident Fold full-pinyin index from rime-ice. Standard library only."""
+"""Generate the flash-resident Fold full-pinyin and initials index from rime-ice. Standard library only."""
 
 import argparse
 import hashlib
@@ -13,6 +13,8 @@ HASHES = {
     "base": "6b5dc3b0663526166bb11a558876b857bc5e29a3e461dd6c31907715e9428edc",
 }
 LIMIT = 2621440
+BASE_WORDS = 85_786  # Keep the vocabulary and weights of the original Fold release.
+BLOCK = 32
 
 
 def rows(source, table):
@@ -41,27 +43,33 @@ def build(source, out):
     allowed = {word for _, word, _ in chars}
     assert len(chars) == 8757 and len(allowed) == 8183
     entries = chars.copy()
-    used = 4 + sum(4 + len(record(r)) for r in entries)
     seen = {(key, text) for key, text, _ in entries}
     for row in sorted(rows(source, "base"), key=lambda r: (-r[2], r[0], r[1])):
         key, text, _ = row
         if (key, text) in seen or len(key) > 48 or not all(c in allowed for c in text):
             continue
-        size = len(record(row)) + 4
-        if used + size > LIMIT:
-            break
-        used += size
         entries.append(row)
         seen.add((key, text))
-    # Binary search by concatenated spelling; retain apostrophes in the stored reading.
-    entries.sort(key=lambda r: (r[0].replace("'", ""), -r[2], r[0], r[1]))
-    offsets = bytearray()
+        if len(entries) == len(chars) + BASE_WORDS:
+            break
+    # Store each record once. Contiguous initial groups are frequency ordered;
+    # a sparse block directory locates them. Full Pinyin keeps direct random access.
+    def initials(row):
+        return "".join(syllable[0] for syllable in row[0].split("'"))
+
+    entries.sort(key=lambda r: (initials(r), -r[2], r[1], r[0]))
+    offsets = []
     data = bytearray()
     for row in entries:
-        offsets.extend(struct.pack("<I", len(data)))
+        offsets.append(len(data))
         data.extend(record(row))
-    image = struct.pack("<I", len(entries)) + offsets + data
-    assert len(image) == used
+    order = sorted(range(len(entries)),
+                   key=lambda i: (entries[i][0].replace("'", ""), -entries[i][2],
+                                  entries[i][0], entries[i][1]))
+    full = b"".join(offsets[i].to_bytes(3, "little") for i in order)
+    blocks = b"".join(pos.to_bytes(3, "little") for pos in offsets[::BLOCK])
+    image = b"FPI2" + struct.pack("<I", len(entries)) + full + blocks + data
+    assert len(image) <= LIMIT
     out.mkdir(parents=True, exist_ok=True)
     (out / "rime.bin").write_bytes(image)
     credits_end = {"8105": "# 注音：", "base": "# 合并，去重"}
@@ -83,6 +91,8 @@ def build(source, out):
         "distinct_characters": len(allowed),
         "supplementary_characters": sum(ord(c) > 0xFFFF for c in allowed),
         "words": len(entries) - len(chars),
+        "format": "FPI2",
+        "initial_groups": len({initials(r) for r in entries}),
         "bytes": len(image),
         "sha256": hashlib.sha256(image).hexdigest(),
     }

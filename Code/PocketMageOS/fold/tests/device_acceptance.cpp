@@ -9,6 +9,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "fold_input.h"
+#include "ime_bar.h"
 #include "nvs.h"
 #include "panel.h"
 #include "presenter.h"
@@ -26,9 +27,8 @@ void heapSample(const char* stage) {
   }
 }
 // Compare the submitted word against its full native glyphs, including spacing.
-bool candidateInk(const Canvas& screen, std::string_view word, int baseline, int scale) {
+bool glyphsMatch(const Canvas& screen, std::string_view word, int baseline, int scale, int left = 94) {
   Canvas expected;
-  constexpr int left = 94;
   expected.text(left, baseline, word, scale);
   int right = left + Canvas::measure(word, scale);
   bool ink = false;
@@ -89,8 +89,9 @@ void deviceAcceptance(fold::Module& module) {
     auto draw = [&](const char* test) {
       auto t = esp_timer_get_time();
       os.tick();
-      os.paint(os.refresh);
-      bool drawn = fold_panel_update(os.screen().data(), os.changedRows().data(), os.refresh, t);
+      bool entering = os.appRefresh && !os.refresh;
+      os.paint(os.refresh || entering);
+      bool drawn = entering ? fold_panel_enter_app(os.screen().data(), t) : fold_panel_update(os.screen().data(), os.changedRows().data(), os.refresh, t);
       os.refresh = false;
       verify(drawn, test);
     };
@@ -121,7 +122,7 @@ void deviceAcceptance(fold::Module& module) {
     }
     send("\r\r\rtasks\rnnihao");
     draw("Task form and candidate bar");
-    verify(candidateInk(os.screen(), "你好", 1044, 2), "48 px task candidate glyphs");
+    verify(glyphsMatch(os.screen(), "你好", 970, 2), "48 px task candidate glyphs");
     verify(!os.ime().candidates().empty() && os.ime().candidates().front() == "你好",
            "UART decoder to candidates");
     send(" ");
@@ -161,24 +162,46 @@ void deviceAcceptance(fold::Module& module) {
                                    os.screen().data() + Height * Stride);
     send("chongqing");
     draw("Large candidate bar on the panel");
-    verify(candidateInk(os.screen(), "重庆", 1041, 3), "72 px editor candidate glyphs");
+    verify(glyphsMatch(os.screen(), "重庆", 967, 3), "72 px editor candidate glyphs");
     send("\x1b");
     send("zhonghuarenmingongheguo");
     draw("Two rows of sentence candidates");
     const auto& longWords = os.ime().candidates();
     verify(longWords.size() == 5 && longWords[0] == "中华人民共和国" &&
-               candidateInk(os.screen(), longWords[0], 982, 2) &&
-               candidateInk(os.screen(), longWords[2], 1044, 2),
+               glyphsMatch(os.screen(), longWords[0], 908, 2) &&
+               glyphsMatch(os.screen(), longWords[2], 970, 2),
            "Complete seven-character choices on both rows");
     send("\x1b");
     send("shi=");
     draw("Second candidate page");
-    verify(os.ime().first() == 5 && candidateInk(os.screen(), os.ime().candidates()[5], 1041, 3),
+    verify(os.ime().first() == 5 && glyphsMatch(os.screen(), os.ime().candidates()[5], 967, 3),
            "Second-page default matches visible 72 px glyph");
     send("\x1b");
     draw("Dismiss candidate bar and restore editor");
     verify(std::equal(beforeIme.begin(), beforeIme.end(), os.screen().data() + 132 * Stride),
            "Cancel restores exact viewport and caret on V7");
+    send("h");
+    draw("Single-initial candidate bar");
+    const auto& singles = os.ime().candidates();
+    verify(singles.size() >= 5 && singles[1] == "好" && glyphsMatch(os.screen(), singles[0], 967, 3),
+           "Single h offers Chinese characters");
+    send("h");
+    draw("Double-initial candidate bar");
+    verify(os.ime().candidates().size() >= 5 && os.ime().candidates()[1] == "很好",
+           "hh offers hen hao on the first page");
+    verify(std::equal(beforeIme.begin() + (ImeBar::StatusTop - 132) * Stride, beforeIme.end(),
+                      os.screen().data() + ImeBar::StatusTop * Stride) &&
+               std::none_of(os.changedRows().begin() + ImeBar::StatusTop, os.changedRows().end(),
+                            [](bool dirty) { return dirty; }),
+           "Candidate sheet leaves fixed status pixels and damage unchanged");
+    send("2hh");
+    verify(!os.ime().candidates().empty() && os.ime().candidates()[0] == "很好",
+           "Learned hh promotes the selected word");
+    send(" henhao ");
+    os.key(PM_SAVE);
+    auto sample = contents("/会议记录.md");
+    verify(sample.size() >= 18 && sample.substr(sample.size() - 18) == "很好很好很好",
+           "Abbreviation and full spelling committed in order to FAT");
     os.key(PM_UNDO);
     os.key(PM_SAVE);
     send("\x1b");
@@ -211,6 +234,14 @@ void deviceAcceptance(fold::Module& module) {
     send("b\rnihao \x13");
     verify(contents("/应用便笺.txt") == "重庆𬺓你好", "UTF-8 ELF reopen");
     draw("ELF text focus and repaint");
+    verify(glyphsMatch(os.screen(), "已保存", Height - 30, 1, 56), "ELF save status in footer");
+    std::vector<uint8_t> elfFooter(os.screen().data() + ImeBar::StatusTop * Stride,
+                                   os.screen().data() + Height * Stride);
+    send("hh");
+    draw("ELF abbreviation above footer");
+    verify(!os.ime().candidates().empty() &&
+               std::equal(elfFooter.begin(), elfFooter.end(), os.screen().data() + ImeBar::StatusTop * Stride),
+           "ELF save status and input mode survive composition");
   }
   {
     setPreference("textScale", "2");

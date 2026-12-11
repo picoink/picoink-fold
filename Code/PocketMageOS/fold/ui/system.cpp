@@ -159,6 +159,11 @@ void System::go(Page page) {
   headings_.clear();
   taskField_ = -1;
   commandIme_ = false;
+  auto app = [](Page p) { return p == Page::USB || p == Page::Wifi ? Page::Settings : p; };
+  if (page == Page::Home)
+    appRefresh = false;
+  else if (app(page) != app(page_))
+    appRefresh = true;
   page_ = page;
   selected_ = 0;
   items_.clear();
@@ -657,6 +662,7 @@ void System::loader() {
 }
 void System::launch(int slot) {
   if (apps_.launch(slot, message_)) {
+    appRefresh = true;
     page_ = Page::External;
     message_.clear();
   }
@@ -1269,7 +1275,7 @@ void System::heading(std::string_view title) {
   canvas_.text(Width - 56 - Canvas::measure(date), 86, date);
 }
 void System::footer(std::string_view hint) {
-  canvas_.rect(56, Height - 74, Width - 112, 2);
+  canvas_.rect(56, ImeBar::StatusTop, Width - 112, 2);
   canvas_.text(
       56, Height - 30,
       shorten(message_.empty() ? label(hint) : label(message_),
@@ -1370,10 +1376,11 @@ static void paragraph(Canvas& canvas, int x, int y, int width, const std::string
   }
   canvas.text(x, y, std::string_view(s).substr(first));
 }
-void System::paintTaskForm() {
+void System::paintTaskForm(int bottom) {
+  const int pitch = std::min(228, (bottom - 213 - 120) / 2);
   canvas_.rect(0, 132, Width, Height - 270, false);
   for (int i = 0; i < 3; ++i) {
-    const int y = 213 + 228 * i;
+    const int y = 213 + pitch * i;
     bool focus = taskField_ == i;
     canvas_.text(78, y, label(TaskLabels[i]));
     const auto& value = focus ? input_ : recordFields_[i];
@@ -1395,6 +1402,7 @@ void System::paint(bool force) {
   if (!dirty && !force)
     return;
   dirty = false;
+  appRefresh = false;
   const bool editorPage = page_ == Page::Text && !browsingOutline_ && !submit_ && !script_.frame();
   const bool reuse = editorPage && retainedEditor_ && !force;
   retainedEditor_ = editorPage;
@@ -1405,17 +1413,19 @@ void System::paint(bool force) {
   const bool changedBar = paintedBarTop_ != bar.top();
   if (reuse && changedBar) {
     int from = std::min(paintedBarTop_, bar.top());
-    canvas_.rect(0, from, Width, Height - from, false);
-    std::fill(changedRows_.begin() + from, changedRows_.end(), true);
+    canvas_.rect(0, from, Width, ImeBar::StatusTop - from, false);
+    std::fill(changedRows_.begin() + from, changedRows_.begin() + ImeBar::StatusTop, true);
   }
   paintedBarTop_ = bar.top();
   if (page_ == Page::External) {
     if (!apps_.event(PM_FOLD_PAINT)) {
       go(Page::Home);
       paint();
-    } else if (apps_.textFocused())
-      paintIme(bar);
-    else
+    } else if (apps_.textFocused()) {
+      paintInputMode();
+      if (!pinyin_.spelling().empty())
+        bar.paint(canvas_, chinese_);
+    } else
       pinyin_.reset();
     return;
   }
@@ -1574,10 +1584,10 @@ void System::paint(bool force) {
       break;
   }
   if (taskField_ >= 0) {
-    paintTaskForm();
+    paintTaskForm(bar.top());
     hint = "Tab / arrows: field     Ctrl-S: save     Esc: cancel";
   } else if (submit_) {
-    int top = 330;
+    int top = std::min(330, bar.top() - 430);
     canvas_.rect(100, top, Width - 200, 425);
     canvas_.rect(104, top + 4, Width - 208, 417, false);
     paragraph(canvas_, 150, top + 76, Width - 300, label(prompt_));
@@ -1604,34 +1614,32 @@ void System::paint(bool force) {
     hint = locked_ ? "Enter to unlock" : "Enter to confirm   /   Esc to cancel";
   }
   const std::string& footerText = message_.empty() ? hint : message_;
-  if (!reuse || changedBar || paintedFooter_ != footerText || paintedImeEnabled_ != imeEnabled_ ||
-      paintedImeRevision_ != pinyin_.revision()) {
+  if (!reuse || paintedFooter_ != footerText || paintedImeEnabled_ != imeEnabled()) {
     if (reuse) {
-      if (pinyin_.spelling().empty())
-        canvas_.rect(0, bar.top(), Width, Height - bar.top(), false);
-      std::fill(changedRows_.begin() + bar.top(), changedRows_.end(), true);
+      canvas_.rect(0, ImeBar::StatusTop, Width, Height - ImeBar::StatusTop, false);
+      std::fill(changedRows_.begin() + ImeBar::StatusTop, changedRows_.end(), true);
     }
-    if (!acceptsPinyin() || pinyin_.spelling().empty())
-      footer(hint);
+    footer(hint);
     if (acceptsPinyin())
-      paintIme(bar);
-    if (editorPage) {
-      paintedFooter_ = footerText;
-      paintedImeEnabled_ = imeEnabled_;
-      paintedImeRevision_ = pinyin_.revision();
-    }
+      paintInputMode();
+  }
+  if (!pinyin_.spelling().empty() && acceptsPinyin() &&
+      (!reuse || changedBar || paintedImeRevision_ != pinyin_.revision())) {
+    bar.paint(canvas_, chinese_);
+    if (reuse)
+      std::fill(changedRows_.begin() + bar.top(), changedRows_.begin() + ImeBar::StatusTop, true);
+  }
+  if (editorPage) {
+    paintedFooter_ = footerText;
+    paintedImeEnabled_ = imeEnabled();
+    paintedImeRevision_ = pinyin_.revision();
   }
 }
-void System::paintIme(const ImeBar& bar) {
-  if (pinyin_.spelling().empty()) {
-    auto mode = label(imeEnabled() ? "Pinyin" : "Latin");
-    auto tag = "Ctrl-G  " + mode;
-    int x = Width - 56 - Canvas::measure(tag);
-    canvas_.rect(x - 10, Height - 70, Width - x, 62, false);
-    canvas_.text(x, Height - 30, tag);
-    return;
-  }
-  bar.paint(canvas_, chinese_);
+void System::paintInputMode() {
+  auto tag = "Ctrl-G  " + label(imeEnabled() ? "Pinyin" : "Latin");
+  int x = Width - 56 - Canvas::measure(tag);
+  canvas_.rect(x - 10, Height - 70, Width - x, 62, false);
+  canvas_.text(x, Height - 30, tag);
 }
 void System::terminal(std::string command) {
   termOutput_ += "> " + command + "\n";

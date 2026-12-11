@@ -56,7 +56,7 @@ ImeBar::ImeBar(const Pinyin& ime, int writingScale)
     }
     if (best <= Available || scale_ == 2) break;
   }
-  top_ = Height - Header - (split_ < count_ ? 2 : 1) * rowHeight(scale_) - 12;
+  top_ = StatusTop - Header - (split_ < count_ ? 2 : 1) * rowHeight(scale_) - 12;
 }
 void ImeBar::paintRow(Canvas& canvas, int first, int end, int y) const {
   const int n = end - first;
@@ -88,7 +88,7 @@ void ImeBar::paintRow(Canvas& canvas, int first, int end, int y) const {
   }
 }
 void ImeBar::paint(Canvas& canvas, bool chinese) const {
-  canvas.rect(0, top_, Width, Height - top_, false);
+  canvas.rect(0, top_, Width, StatusTop - top_, false);
   canvas.rect(Margin, top_, Available, 2);
   std::string guide;
   if (count_) {

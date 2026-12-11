@@ -49,22 +49,45 @@ data = (fold / "assets/rime.bin").read_bytes()
 manifest = json.loads((fold / "assets/rime.json").read_text())
 if len(data) > 2621440 or hashlib.sha256(data).hexdigest() != manifest["sha256"]:
     sys.exit("Rime index exceeds budget or differs from manifest")
-(n,) = struct.unpack_from("<I", data)
-offsets = struct.unpack_from(f"<{n}I", data, 4)
-start = 4 + n * 4
+if data[:4] != b"FPI2" or manifest["bytes"] != len(data):
+    sys.exit("Invalid dual Pinyin index header")
+(n,) = struct.unpack_from("<I", data, 4)
+blocks = (n + 31) // 32
+def offset(slot):
+    pos = 8 + slot * 3
+    return int.from_bytes(data[pos:pos+3], "little")
+
+start = 8 + 3 * (n + blocks)
 singles = 0
 required = set()
-previous = ""
-for i, off in enumerate(offsets):
-    end = start + offsets[i + 1] if i + 1 < n else len(data)
-    reading, word, tail = data[start + off : end - 4].split(b"\0")
-    spelling = reading.decode("ascii").replace("'", "")
-    word = word.decode()
-    if tail or not word or not re.fullmatch("[a-z]+", spelling) or previous > spelling:
-        sys.exit(f"Invalid Rime entry at {i}")
-    previous = spelling
+records = {}
+groups = set()
+previous = None
+pos = start
+for i in range(n):
+    if i % 32 == 0 and offset(n + i // 32) != pos - start:
+        sys.exit(f"Wrong initials block at record {i}")
+    end_reading = data.index(0, pos)
+    end_word = data.index(0, end_reading + 1)
+    reading = data[pos:end_reading].decode("ascii")
+    word = data[end_reading+1:end_word].decode()
+    weight, = struct.unpack_from("<I", data, end_word + 1)
+    if not re.fullmatch("[a-z]+('[a-z]+)*", reading) or not word:
+        sys.exit(f"Invalid Rime record {i}")
+    initials = "".join(part[0] for part in reading.split("'"))
+    key = (initials, -weight, word, reading)
+    if previous is not None and previous > key:
+        sys.exit(f"Unsorted initials at record {i}")
+    previous = key
+    groups.add(initials)
+    records[pos-start] = (reading.replace("'", ""), -weight, reading, word)
+    pos = end_word + 5
     singles += len(word) == 1
     required.update(word)
+if pos != len(data) or len(groups) != manifest["initial_groups"]:
+    sys.exit("Incorrect initials index extent")
+if [offset(i) for i in range(n)] != sorted(records, key=records.__getitem__):
+    sys.exit("Full Pinyin index is incomplete or unsorted")
 if (singles, n - singles, len(required)) != (
     manifest["single_readings"],
     manifest["words"],

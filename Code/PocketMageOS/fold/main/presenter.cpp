@@ -17,17 +17,18 @@ void Presenter::poll(System& os, int64_t now, bool input) {
     failed_ = !ok_;
     if (failed_)
       reportFailure();
-    else if (full_ || settle_)
+    else if (full_ || settle_ || appChange_)
       lastFull_ = now;
   }
-  if (failed_ && !os.refresh)
+  if (failed_ && !os.refresh && !os.appRefresh)
     return;
   if (os.dirty || os.refresh) {
     full_ = os.refresh;
-    os.paint(full_);
+    appChange_ = os.appRefresh && !full_;
+    os.paint(full_ || appChange_);
     os.refresh = false;
     rows_ = os.changedRows();
-    if (full_)
+    if (full_ || appChange_)
       rows_.fill(true);
     for (int y = 0; y < Height; ++y)
       if (rows_[y])
