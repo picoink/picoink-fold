@@ -172,7 +172,19 @@ void deviceAcceptance(fold::Module& module) {
                  fold_panel_settle(esp_timer_get_time()),
              "One full cleanup resets transition budget");
     }
-    send("\r\r\rtasks\rnnihao");
+    send("\r\r\rtxt\rnihao\x13");
+    verify(os.dialog() == "Save document as", "Save shortcut with uncommitted Pinyin");
+    os.commitText("保存验收");
+    send("\t\r");
+    verify(contents("/保存验收.md") == "你好", "Selected Save writes Chinese filename and content");
+    os.commitText("𬺓");
+    send("\x1b");
+    draw("Save and close choice on panel");
+    verify(os.dialogFocus() == 0 && os.dialogActions().size() == 3, "Save and close focused");
+    send("\r");
+    verify(std::string(os.pageName()) == "Home" && contents("/保存验收.md") == "你好𬺓",
+           "Exit button durably saves modified named document");
+    send("tasks\rnnihao");
     draw("Task form and candidate bar");
     verify(glyphsMatch(os.screen(), "你好", 970, 2), "48 px task candidate glyphs");
     verify(!os.ime().candidates().empty() && os.ime().candidates().front() == "你好",

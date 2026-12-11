@@ -161,7 +161,7 @@ def check(port, log, text_size=48, mixed_document=False):
         observe(after + 65)
         record('TEST next edit displayed; 65s without repeated cleanup')
         edit(b'\x1b')
-        uart.write(b'd\r')
+        uart.write(b'\x1b[D\r')  # Wrap from Save and close to Discard.
         until(r'Page Home,')
         until(r'A2 pass=0 ')
         observe(time.monotonic() + 3.5)
@@ -179,8 +179,7 @@ def check(port, log, text_size=48, mixed_document=False):
             # A unique visible file lets the owner reopen the verified sample.
             # The firmware's Wrench terminal can compare the actual FAT bytes.
             path = f"/混拼验收-{uuid.uuid4().hex[:8]}.md"
-            enter_app("term", "Terminal")
-            enter_app("edit " + path, "TXT")
+            enter_app("txt", "TXT")
             if was_latin:
                 edit(b'\x07')
             for code in (b'zenmy', b'zenmeyagn', b'zenmeya'):
@@ -190,10 +189,13 @@ def check(port, log, text_size=48, mixed_document=False):
             edit(b'=')
             edit(b'\x1b')
             edit(b"xi'an ")
-            edit(b'\x13')
             if was_latin:
                 edit(b'\x07')
-            uart.write(b'\x1b')
+            edit(b'\x1b')  # choose Save and close
+            edit(b'\r')    # selected filename field
+            edit(b'\x02T' + path.encode().hex().encode() + b'\x03')
+            edit(b'\t')    # move to Save
+            uart.write(b'\r')
             until(r'Page Home,')
             until(r'A2 pass=0 ')
             enter_app(path, "TXT")

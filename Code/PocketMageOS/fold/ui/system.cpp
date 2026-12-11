@@ -132,16 +132,43 @@ System::System(Store& volume, Module& module)
 const char* System::pageName() const {
   return Titles[int(page_)];
 }
-void System::ask(std::string label, std::string value, Submit submit, bool secret, bool compose) {
+void System::closeDialog() {
+  submit_ = {};
+  choice_ = {};
+  prompt_.clear();
+  detail_.clear();
+  input_.clear();
+  actions_.clear();
+  dialogFocus_ = -1;
+  fieldSelected_ = false;
+  passwordPrompt_ = secret_ = composePrompt_ = false;
   pinyin_.reset();
-  passwordPrompt_ = false;
+  dirty = true;
+}
+void System::ask(std::string title, std::string value, Submit submit, bool secret, bool compose,
+                 std::string action) {
+  closeDialog();
+  message_.clear();
   composePrompt_ = compose;
-  prompt_ = std::move(label);
+  prompt_ = std::move(title);
   input_ = std::move(value);
   caret_ = input_.size();
   submit_ = std::move(submit);
   secret_ = secret;
-  dirty = true;
+  actions_ = {std::move(action)};
+  if (!locked_)
+    actions_.push_back("Cancel");
+}
+void System::choose(std::string title, std::string detail, std::vector<std::string> actions,
+                    int cancelIndex, Choice choice) {
+  closeDialog();
+  message_.clear();
+  prompt_ = std::move(title);
+  detail_ = std::move(detail);
+  actions_ = std::move(actions);
+  choice_ = std::move(choice);
+  cancelIndex_ = cancelIndex;
+  dialogFocus_ = 0;
 }
 void System::info(const std::string& text) {
   message_ = text;
@@ -169,9 +196,7 @@ void System::go(Page page) {
   selected_ = 0;
   items_.clear();
   entries_.clear();
-  submit_ = {};
-  prompt_.clear();
-  input_.clear();
+  closeDialog();
   command_.clear();
   message_.clear();
   dirty = true;
@@ -281,9 +306,18 @@ void System::wifiActivate() {
   for (const auto& ap : networks_)
     if (ap.name == name)
       locked = ap.locked;
-  if (selected_ == 2)
-    wifi_.forget(name);
-  else if (!selected_ && wifi_.known(name))
+  if (selected_ == 2) {
+    choose("Forget this network?", name, {"Cancel", "Forget network"}, 0, [this, name](int action) {
+      if (!action)
+        return;
+      wifi_.forget(name);
+      selectedNetwork_.clear();
+      selected_ = 0;
+      wifiMenu();
+    });
+    return;
+  }
+  if (!selected_ && wifi_.known(name))
     wifi_.reconnect(name);
   else if (!locked)
     wifi_.connect(name, "");
@@ -296,7 +330,7 @@ void System::wifiActivate() {
           selected_ = 0;
           wifiMenu();
         },
-        true);
+        true, false, "Connect");
     passwordPrompt_ = true;
     return;
   }
@@ -376,12 +410,17 @@ System::Encoding System::documentEncoding(const std::string& path) {
 }
 void System::writeDocument(std::string path, bool exitAfter) {
   auto encoding = documentEncoding(path);
-  if (encoding == Encoding::Invalid)
+  if (encoding == Encoding::Invalid) {
+    auto reason = message_;
+    nameDocument(exitAfter, path);
+    info(reason);
     return;
+  }
   auto content = editor_.fileContent();
   if (encoding == Encoding::Bom && content.compare(0, 3, "\xef\xbb\xbf") != 0)
     content.insert(0, "\xef\xbb\xbf");
   if (content.size() > 1024 * 1024 || !volume_.write(path, content)) {
+    nameDocument(exitAfter, path);
     info("Could not save " + path);
     return;
   }
@@ -399,25 +438,46 @@ void System::saveFile(bool exitAfter) {
     writeDocument(path_, exitAfter);
     return;
   }
+  std::string name = "/note.md";
+  // Stop on any stat error. A storage failure must still let the user edit the name.
+  struct stat st;
+  for (unsigned n = 2; stat(volume_.resolve(name).c_str(), &st) == 0; ++n)
+    name = "/note-" + std::to_string(n) + ".md";
+  nameDocument(exitAfter, name);
+}
+void System::nameDocument(bool exitAfter, std::string name) {
   ask(
-      "Save document as", "/note.md",
-      [this, exitAfter](const std::string& p) {
-        if (p.empty())
-          return;
-        auto path = p.front() == '/' ? p : "/" + p;
-        auto encoding = documentEncoding(path);
-        if (encoding == Encoding::Invalid)
-          return;
-        if (encoding == Encoding::New) {
-          writeDocument(path, exitAfter);
+      "Save document as", std::move(name),
+      [this, exitAfter](const std::string& value) {
+        auto path = value.empty() || value.front() == '/' ? value : "/" + value;
+        auto leaf = path.substr(path.rfind('/') + 1);
+        if (leaf.empty() || leaf.back() == '.' || leaf.back() == ' ' ||
+            path.find_first_of("<>\"|?*") != path.npos || volume_.resolve(path).empty()) {
+          nameDocument(exitAfter, value);
+          info("Enter a valid file name");
           return;
         }
-        ask("Replace existing file? Type YES", "", [this, path, exitAfter](const auto& answer) {
-          if (answer == "YES")
-            writeDocument(path, exitAfter);
-        });
+        if (leaf.find('.') == leaf.npos && missing(volume_, path))
+          path += ".md";
+        auto encoding = documentEncoding(path);
+        if (encoding == Encoding::Invalid) {
+          auto reason = message_;
+          nameDocument(exitAfter, value);
+          info(reason);
+        } else if (encoding == Encoding::New) {
+          writeDocument(path, exitAfter);
+        } else {
+          choose("Replace existing document?", path, {"Change name", "Replace"}, 0,
+                 [this, path, exitAfter](int action) {
+                   if (action == 1)
+                     writeDocument(path, exitAfter);
+                   else
+                     nameDocument(exitAfter, path);
+                 });
+        }
       },
-      false, true);
+      false, true, "Save");
+  fieldSelected_ = !input_.empty();
 }
 void System::files() {
   items_.clear();
@@ -507,7 +567,7 @@ void System::selectTaskField(int index) {
         else
           selectTaskField(index + 1);
       },
-      false, index == 0);
+      false, index == 0, "Save");
 }
 void System::saveTask() {
   time_t date;
@@ -526,8 +586,7 @@ void System::saveTask() {
     return;
   }
   taskField_ = -1;
-  submit_ = {};
-  prompt_.clear();
+  closeDialog();
   writeRecord();
 }
 void System::recordField(size_t index) {
@@ -562,24 +621,30 @@ void System::recordField(size_t index) {
           }
           recordField(index + 1);
         },
-        false, index == 0 || index == 5);
+        false, index == 0 || index == 5, index == 5 ? "Save" : "Next");
     return;
   }
   writeRecord();
 }
 void System::writeRecord() {
   const bool task = page_ == Page::Tasks;
-  recordFields_[1] = compactDate(recordFields_[1]);
+  auto failed = [&](const char* reason) {
+    if (task)
+      selectTaskField(0);
+    else
+      recordField(5);
+    info(reason);
+  };
   std::string record;
   for (size_t i = 0; i < recordFields_.size(); ++i) {
     if (i)
       record += '|';
-    record += recordFields_[i];
+    record += i == 1 ? compactDate(recordFields_[i]) : recordFields_[i];
   }
   auto file = task ? "/sys/tasks.txt" : "/sys/events.txt";
   std::string data;
   if (!volume_.read(file, data) && !missing(volume_, file)) {
-    info("Could not read entries");
+    failed("Could not read entries");
     return;
   }
   auto rows = split(data, '\n');
@@ -589,10 +654,14 @@ void System::writeRecord() {
   else if (match != rows.end())
     *match = record;
   else {
-    info("Entry has changed");
+    failed("Entry has changed");
     return;
   }
-  info(volume_.write(file, join(rows)) ? "Entry saved" : "Could not save entry");
+  if (!volume_.write(file, join(rows))) {
+    failed("Could not save entry");
+    return;
+  }
+  info("Entry saved");
   records();
 }
 void System::calendar(int delta) {
@@ -878,12 +947,14 @@ void System::activate() {
           loaderView_ = LoaderView::Packages;
           loader();
         } else
-          ask("Remove the app in this slot? Type YES", "", [this](const std::string& s) {
-            if (s == "YES")
-              info(apps_.uninstall(slot_) ? "App removed" : "Slot is empty");
-            loaderView_ = LoaderView::Slots;
-            loader();
-          });
+          choose("Remove installed app?", apps_.name(slot_), {"Cancel", "Remove"}, 0,
+                 [this](int action) {
+                   if (!action)
+                     return;
+                   info(apps_.uninstall(slot_) ? "App removed" : "Slot is empty");
+                   loaderView_ = LoaderView::Slots;
+                   loader();
+                 });
       } else {
         if (selected_ >= int(items_.size()) - 2)
           apps_.installBytes(slot_, bundledExample(selected_ == int(items_.size()) - 1), message_);
@@ -917,29 +988,40 @@ void System::menuKey(int k) {
     selected_ = count - 1;
 }
 bool System::commandFocus() const {
-  return !submit_ && !script_.running() && (page_ == Page::Home || page_ == Page::Terminal);
+  return !choice_ && !submit_ && !script_.running() &&
+         (page_ == Page::Home || page_ == Page::Terminal);
 }
 bool System::acceptsPinyin() const {
+  if (choice_)
+    return false;
   if (submit_)
-    return composePrompt_;
+    return dialogFocus_ < 0 && composePrompt_;
   if (browsingOutline_)
     return false;
   return commandFocus() || page_ == Page::Text || (page_ == Page::External && apps_.textFocused());
 }
 void System::commitText(std::string_view text) {
   lastInputMs_ = radioMillis();
-  if (browsingOutline_ || text.empty() || !utf8::valid(text))
+  if (choice_ || (submit_ && dialogFocus_ >= 0) || browsingOutline_ || text.empty() ||
+      !utf8::valid(text))
     return;
   dirty = true;
   pinyin_.reset();
   if (submit_) {
     if (secret_ && !passwordPrompt_ && text.find_first_not_of("0123456789") != text.npos)
       return;
-    if (text.find_first_of("\r\n") != text.npos ||
-        input_.size() + text.size() > (passwordPrompt_ ? 64u
-                                       : secret_       ? 8u
-                                                       : 512u))
+    size_t limit = passwordPrompt_ ? 64 : secret_ ? 8 : 512;
+    if (text.find_first_of("\r\n") != text.npos)
       return;
+    if ((fieldSelected_ ? 0 : input_.size()) + text.size() > limit) {
+      info("Input is too long");
+      return;
+    }
+    if (fieldSelected_) {
+      input_.clear();
+      caret_ = 0;
+      fieldSelected_ = false;
+    }
     input_.insert(caret_, text);
     caret_ += text.size();
   } else if (page_ == Page::External) {
@@ -954,6 +1036,48 @@ void System::commitText(std::string_view text) {
     if (command_.size() + text.size() <= 256)
       command_.append(text);
   }
+}
+// A field is focus -1. Its primary action is also available directly with Enter.
+bool System::dialogNavigation(int key) {
+  if (!choice_ && !submit_)
+    return false;
+  if (key == PM_TAB || key == PM_DOWN || key == PM_UP ||
+      (dialogFocus_ >= 0 && (key == PM_LEFT || key == PM_RIGHT))) {
+    // Field stops precede the buttons. Tasks keep all three fields on the same page.
+    int fields = choice_ ? 0 : taskField_ >= 0 ? 3 : 1;
+    int stop = dialogFocus_ >= 0 ? fields + dialogFocus_ : std::max(0, taskField_);
+    int count = fields + int(actions_.size());
+    int step = key == PM_UP || key == PM_LEFT ? -1 : 1;
+    stop = (stop + step + count) % count;
+    if (taskField_ >= 0) {
+      recordFields_[taskField_] = input_;
+      if (stop < fields)
+        selectTaskField(stop);
+    }
+    dialogFocus_ = stop < fields ? -1 : stop - fields;
+    return true;
+  }
+  if (choice_) {
+    if (key == PM_ENTER || key == PM_ESCAPE) {
+      int index = key == PM_ESCAPE ? cancelIndex_ : dialogFocus_;
+      auto action = std::move(choice_);
+      closeDialog();
+      action(index);
+    }
+    return true;
+  }
+  if (taskField_ >= 0 && (key == PM_SAVE || (key == PM_ENTER && dialogFocus_ == 0))) {
+    recordFields_[taskField_] = input_;
+    saveTask();
+    return true;
+  }
+  if ((key == PM_ENTER && dialogFocus_ == 1) || (key == PM_ESCAPE && !locked_)) {
+    taskField_ = -1;
+    closeDialog();
+    message_.clear();
+    return true;
+  }
+  return dialogFocus_ >= 0 && key != PM_ENTER && key != PM_SAVE;
 }
 void System::key(int k) {
   lastInputMs_ = radioMillis();
@@ -974,6 +1098,22 @@ void System::key(int k) {
       menuKey(k);
     return;
   }
+  const bool saveAction = submit_ ? actions_.front() == "Save" : page_ == Page::Text;
+  if (!pinyin_.spelling().empty() && ((saveAction && k == PM_SAVE) || (submit_ && k == PM_TAB))) {
+    auto word = pinyin_.candidate(pinyin_.first());
+    size_t bytes = word.empty() ? pinyin_.spelling().size() : word.size();
+    if (submit_ && (fieldSelected_ ? 0 : input_.size()) + bytes > 512) {
+      info("Input is too long");
+      return;
+    }
+    std::string pending;
+    pinyin_.key(word.empty() ? int(PM_ENTER) : int(' '), pending);
+    commitText(pending);
+    if (!submit_ && editor_.error())
+      return;
+  }
+  if (pinyin_.spelling().empty() && dialogNavigation(k))
+    return;
   if (acceptsPinyin()) {
     if (k == PM_IME_TOGGLE) {
       pinyin_.reset();
@@ -1012,42 +1152,35 @@ void System::key(int k) {
   if (k == PM_IME_TOGGLE)
     return;
   if (submit_) {
-    if (taskField_ >= 0 && (k == PM_TAB || k == PM_UP || k == PM_DOWN || k == PM_SAVE)) {
-      recordFields_[taskField_] = input_;
-      if (k == PM_SAVE)
-        saveTask();
-      else
-        selectTaskField((taskField_ + (k == PM_UP ? 2 : 1)) % 3);
-      return;
-    }
-    if (k == PM_ESCAPE) {
-      if (!locked_) {
-        taskField_ = -1;
-        submit_ = {};
-        prompt_.clear();
-        input_.clear();
-        secret_ = false;
-      }
-      return;
-    }
-    if (k == PM_ENTER) {
+    if (k == PM_ENTER || (k == PM_SAVE && saveAction)) {
       if (passwordPrompt_ &&
           (input_.size() < 8 ||
            (input_.size() == 64 &&
             input_.find_first_not_of("0123456789abcdefABCDEF") != input_.npos))) {
+        dialogFocus_ = -1;
         info("Invalid network password");
         return;
       }
       auto fn = std::move(submit_);
-      submit_ = {};
       auto value = std::move(input_);
-      input_.clear();
-      prompt_.clear();
-      secret_ = false;
+      closeDialog();
       message_.clear();
       fn(value);
       return;
     }
+    if (k == PM_SELECT_ALL) {
+      fieldSelected_ = !input_.empty();
+      return;
+    }
+    if (fieldSelected_ && (k == PM_DELETE || k == PM_BACKSPACE || k == PM_LEFT || k == PM_RIGHT)) {
+      if (k == PM_DELETE || k == PM_BACKSPACE)
+        input_.clear();
+      caret_ = k == PM_RIGHT ? input_.size() : 0;
+      fieldSelected_ = false;
+      return;
+    }
+    if (k == PM_HOME || k == PM_END)
+      fieldSelected_ = false;
     if (k == PM_LEFT && caret_)
       caret_ = utf8::prev(input_, caret_);
     else if (k == PM_RIGHT && caret_ < input_.size())
@@ -1091,12 +1224,13 @@ void System::key(int k) {
     if (page_ == Page::Setup && preference("onboarded") != "1")
       return;
     if (page_ == Page::Text && editor_.modified) {
-      ask("Unsaved changes: S to save, D to discard, Esc to continue", "", [this](const auto& s) {
-        if (lower(s) == "s")
-          saveFile(true);
-        else if (lower(s) == "d")
-          go(Page::Home);
-      });
+      choose("Save changes?", path_.empty() ? label("Untitled") : path_,
+             {"Save and close", "Keep editing", "Discard"}, 1, [this](int action) {
+               if (action == 0)
+                 saveFile(true);
+               if (action == 2)
+                 go(Page::Home);
+             });
       return;
     }
     if (page_ == Page::Loader && loaderView_ != LoaderView::Slots) {
@@ -1196,8 +1330,10 @@ void System::key(int k) {
     }
     if (k == PM_DELETE && !entries_.empty()) {
       auto file = child(directory_, entries_[selected_].name);
-      ask("Delete " + file + "? Type YES", "", [this, file](const auto& s) {
-        if (s == "YES" && !volume_.remove(file))
+      choose("Delete selected file?", file, {"Cancel", "Delete"}, 0, [this, file](int action) {
+        if (!action)
+          return;
+        if (!volume_.remove(file))
           info("Could not delete file");
         files();
       });
@@ -1227,8 +1363,8 @@ void System::key(int k) {
     if (!entries_.empty() && (k == PM_DELETE || (k == ' ' && page_ == Page::Tasks))) {
       auto entry = entries_[selected_].name;
       auto file = page_ == Page::Tasks ? "/sys/tasks.txt" : "/sys/events.txt";
-      auto modify = [this, entry, file, k](const std::string& s) {
-        if (k == PM_DELETE && s != "YES")
+      auto modify = [this, entry, file, k](int action) {
+        if (!action)
           return;
         std::string data;
         if (!volume_.read(file, data)) {
@@ -1251,9 +1387,10 @@ void System::key(int k) {
         records();
       };
       if (k == PM_DELETE)
-        ask("Delete selected entry? Type YES", "", modify);
+        choose("Delete selected entry?", entry.substr(0, entry.find('|')), {"Cancel", "Delete"}, 0,
+               modify);
       else
-        modify("");
+        modify(1);
       return;
     }
   }
@@ -1362,47 +1499,117 @@ void System::listPaint() {
                  scale);
   }
 }
-static void paragraph(Canvas& canvas, int x, int y, int width, const std::string& s) {
+static int paragraph(Canvas& canvas, int x, int y, int width, std::string_view s,
+                     int scale = PM_FONT_UI32) {
   int used = 0;
   size_t first = 0, pos = 0;
   while (pos < s.size()) {
     auto start = pos;
     uint32_t cp;
     utf8::take(s, pos, cp);
-    int advance = Canvas::advance(cp);
+    int advance = Canvas::advance(cp, scale);
     if (used + advance > width) {
-      canvas.text(x, y, std::string_view(s).substr(first, start - first));
-      y += 36;
+      canvas.text(x, y, s.substr(first, start - first), scale);
+      y += scale == 2 ? 62 : 46;
       first = start;
       used = 0;
     }
     used += advance;
   }
-  canvas.text(x, y, std::string_view(s).substr(first));
+  canvas.text(x, y, s.substr(first), scale);
+  return y;
+}
+static void outlineBox(Canvas& c, int x, int y, int w, int h, int stroke) {
+  c.rect(x, y, w, stroke);
+  c.rect(x, y + h - stroke, w, stroke);
+  c.rect(x, y, stroke, h);
+  c.rect(x + w - stroke, y, stroke, h);
+}
+void System::paintDialog(int bottom) {
+  constexpr int width = 1096, left = (Width - width) / 2, inset = 50;
+  constexpr int x = left + inset, inner = width - 2 * inset;
+  const auto title = label(prompt_);
+  const int height = (submit_ ? 326 : 298) + (Canvas::measure(title, 2) > inner ? 62 : 0);
+  const int top = std::min((132 + ImeBar::StatusTop - height) / 2, bottom - height - 14);
+  canvas_.rect(left - 8, top - 8, width + 16, height + 16, false);
+  outlineBox(canvas_, left, top, width, height, 3);
+  int y = paragraph(canvas_, x, top + 78, inner, title, 2);
+  if (submit_) {
+    std::string value = input_;
+    size_t caret = caret_;
+    if (secret_) {
+      value.clear();
+      caret = 0;
+      for (size_t pos = 0; pos < input_.size(); pos = utf8::next(input_, pos)) {
+        value.push_back('*');
+        if (pos < caret_)
+          ++caret;
+      }
+    }
+    int fieldY = y + 24;
+    outlineBox(canvas_, x, fieldY, inner, 82, dialogFocus_ < 0 ? 3 : 1);
+    if (dialogFocus_ < 0 && !fieldSelected_) {
+      paintCaretText(canvas_, x + 18, fieldY + 58, value, caret, 2, inner - 36);
+    } else {
+      auto visible = shorten(value, inner - 36, 2);
+      bool selected = fieldSelected_ && dialogFocus_ < 0;
+      if (selected)
+        canvas_.rect(x + 14, fieldY + 10, Canvas::measure(visible, 2) + 8, 62);
+      canvas_.text(x + 18, fieldY + 58, visible, 2, !selected);
+    }
+  } else {
+    canvas_.text(x, y + 64, shorten(detail_, inner, PM_FONT_UI32), PM_FONT_UI32);
+  }
+  paintActions(x, top + height - 112, inner);
+}
+void System::paintActions(int x, int buttonY, int inner) {
+  const int count = int(actions_.size());
+  const int gap = 18;
+  const int buttonWidth = (inner - gap * (count - 1)) / count;
+  for (int i = 0; i < count; ++i) {
+    int bx = x + i * (buttonWidth + gap);
+    bool focused = dialogFocus_ == i;
+    if (focused)
+      canvas_.rect(bx, buttonY, buttonWidth, 78);
+    else
+      outlineBox(canvas_, bx, buttonY, buttonWidth, 78, 2);
+    auto name = label(actions_[i]);
+    int scale = Canvas::measure(name, 2) <= buttonWidth - 24 ? 2 : PM_FONT_UI32;
+    int tx = bx + (buttonWidth - Canvas::measure(name, scale)) / 2;
+    canvas_.text(tx, buttonY + (scale == 2 ? 56 : 51), name, scale, !focused);
+  }
 }
 void System::paintTaskForm(int bottom) {
-  const int pitch = std::min(228, (bottom - 213 - 120) / 2);
+  const int pitch = std::min(214, (bottom - 213 - 232) / 2);
   canvas_.rect(0, 132, Width, Height - 270, false);
   for (int i = 0; i < 3; ++i) {
     const int y = 213 + pitch * i;
-    bool focus = taskField_ == i;
+    bool focus = taskField_ == i && dialogFocus_ < 0;
     canvas_.text(78, y, label(TaskLabels[i]), PM_FONT_UI32);
-    const auto& value = focus ? input_ : recordFields_[i];
+    const auto& value = taskField_ == i ? input_ : recordFields_[i];
     if (focus) {
       canvas_.rect(52, y - 28, 6, 144);
-      paintCaretText(canvas_, 78, y + 83, value, caret_, 2, Width - 160);
+      if (fieldSelected_) {
+        auto visible = shorten(value, Width - 160, 2);
+        canvas_.rect(76, y + 32, Canvas::measure(visible, 2) + 6, 62);
+        canvas_.text(78, y + 83, visible, 2, false);
+      } else {
+        paintCaretText(canvas_, 78, y + 83, value, caret_, 2, Width - 160);
+      }
     } else {
       canvas_.text(78, y + 83, shorten(value, (Width - 160) / 2), 2);
     }
     canvas_.rect(76, y + 112, Width - 152, focus ? 3 : 1);
   }
+  paintActions(76, bottom - 94, Width - 152);
 }
 void System::paint(bool force) {
   if (!dirty && !force)
     return;
   dirty = false;
   appRefresh = false;
-  const bool editorPage = page_ == Page::Text && !browsingOutline_ && !submit_ && !script_.frame();
+  const bool editorPage =
+      page_ == Page::Text && !browsingOutline_ && !submit_ && !choice_ && !script_.frame();
   const bool reuse = editorPage && retainedEditor_ && !force;
   retainedEditor_ = editorPage;
   changedRows_.fill(!reuse);
@@ -1468,7 +1675,8 @@ void System::paint(bool force) {
         }
         canvas_.text(x + 18, y + 150, shorten(name, (pitch - 32) / 2), 2);
       }
-      canvas_.text(56, commandY, "> " + command_);
+      canvas_.text(56, commandY, ">", 2);
+      paintCaretText(canvas_, 104, commandY, command_, command_.size(), 2, Width - 160);
       hint = "Type a command or choose an application";
       break;
     }
@@ -1481,7 +1689,8 @@ void System::paint(bool force) {
       if (editor_.marking()) {
         hint = label("Mark set: move to select");
       } else {
-        auto tools = label("Ctrl-S save  /  Ctrl-L size  /  Ctrl-O outline  /  Ctrl-F find");
+        auto tools =
+            label("Esc close  /  Ctrl-S save  /  Ctrl-L size  /  Ctrl-O outline  /  Ctrl-F find");
         auto suffix = std::string(editor_.modified ? " *     " : "     ") + tools;
         auto name = path_.empty() ? label("Untitled") : path_.substr(path_.rfind('/') + 1);
         hint = shorten(name, footerTextWidth() - Canvas::measure(suffix, PM_FONT_UI32), PM_FONT_UI32) + suffix;
@@ -1489,12 +1698,12 @@ void System::paint(bool force) {
       break;
     case Page::Setup:
       if (setupStep_ == 0)
-        canvas_.text(56, 200, "PocketMage Fold     /     ED060KD1");
+        canvas_.text(56, 200, "PocketMage Fold     /     ED060KD1", 2);
       if (setupStep_ == 1)
         canvas_.text(56, 200, label("Clock") + "     " + formatDate(clockNow(), "%Y-%m-%d %H:%M"), PM_FONT_UI32);
       if (setupStep_ == 2)
-        canvas_.text(56, 200,
-                     label("Use the arrow keys to move, Enter to choose and Esc to go back."));
+        paragraph(canvas_, 56, 200, Width - 112,
+                  label("Use the arrow keys to move, Enter to choose and Esc to go back."));
       listPaint();
       break;
     case Page::Files:
@@ -1560,13 +1769,14 @@ void System::paint(bool force) {
     case Page::Terminal: {
       auto rows = split(termOutput_, '\n');
       int y = 176;
-      const auto visible = size_t(std::min(17, (commandY - y - 36) / 40 + 1));
+      const auto visible = size_t((commandY - y - 62) / 48 + 1);
       size_t first = rows.size() > visible ? rows.size() - visible : 0;
       for (size_t i = first; i < rows.size(); ++i) {
-        canvas_.text(56, y, shorten(rows[i], Width - 112));
-        y += 40;
+        canvas_.text(56, y, shorten(rows[i], Width - 112, PM_FONT_UI32), PM_FONT_UI32);
+        y += 48;
       }
-      canvas_.text(56, commandY, "> " + command_);
+      canvas_.text(56, commandY, ">", 2);
+      paintCaretText(canvas_, 104, commandY, command_, command_.size(), 2, Width - 160);
       hint = "Type help for commands   /   Esc for Home";
       break;
     }
@@ -1590,25 +1800,11 @@ void System::paint(bool force) {
   if (taskField_ >= 0) {
     paintTaskForm(bar.top());
     hint = "Tab / arrows: field     Ctrl-S: save     Esc: cancel";
-  } else if (submit_) {
-    int top = std::min(330, bar.top() - 430);
-    canvas_.rect(100, top, Width - 200, 425);
-    canvas_.rect(104, top + 4, Width - 208, 417, false);
-    paragraph(canvas_, 150, top + 76, Width - 300, label(prompt_));
-    std::string visible;
-    size_t visibleCaret = caret_;
-    if (secret_) {
-      visibleCaret = 0;
-      for (size_t pos = 0; pos < input_.size(); pos = utf8::next(input_, pos)) {
-        visible.push_back('*');
-        if (pos < caret_)
-          ++visibleCaret;
-      }
-    } else
-      visible = input_;
-    paintCaretText(canvas_, 150, top + 300, visible, visibleCaret, 1, Width - 300);
-    canvas_.rect(150, top + 322, Width - 300, 2);
-    hint = locked_ ? "Enter to unlock" : "Enter to confirm   /   Esc to cancel";
+  } else if (submit_ || choice_) {
+    paintDialog(pinyin_.spelling().empty() ? ImeBar::StatusTop : bar.top());
+    hint = choice_   ? "Arrows choose   /   Enter confirm   /   Esc back"
+           : locked_ ? "Enter to unlock"
+                     : "Tab select   /   Enter confirm   /   Esc back";
   }
   const std::string& footerText = message_.empty() ? hint : message_;
   if (!reuse || paintedFooter_ != footerText || paintedImeEnabled_ != imeEnabled()) {

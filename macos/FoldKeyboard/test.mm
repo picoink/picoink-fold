@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
       check(before.find("Page Home,") == before.npos, "unsaved editor survived reconnect");
       stroke(window, 27);
       spin(.5);
-      [keyboard insertText:@"d" replacementRange:NSMakeRange(NSNotFound, 0)];
+      stroke(window, NSLeftArrowFunctionKey);  // Wrap to Discard.
       stroke(window, 13);
       waitLog(log, "Page Home,");
       fwrite(log.bytes, 1, log.length, stdout);

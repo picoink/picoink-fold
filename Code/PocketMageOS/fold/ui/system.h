@@ -66,6 +66,12 @@ class System {
   std::string dialog() const {
     return prompt_;
   }
+  int dialogFocus() const {
+    return dialogFocus_;
+  }
+  const std::vector<std::string>& dialogActions() const {
+    return actions_;
+  }
   std::string status() const {
     return message_;
   }
@@ -116,15 +122,28 @@ class System {
   bool secret_ = false, locked_ = false;
   size_t caret_ = 0;
   Submit submit_;
+  using Choice = std::function<void(int)>;
+  Choice choice_;
+  std::vector<std::string> actions_;
+  std::string detail_;
+  int dialogFocus_ = -1, cancelIndex_ = 0;
+  bool fieldSelected_ = false;
+  void closeDialog();
+  void choose(std::string title, std::string detail, std::vector<std::string> actions,
+              int cancelIndex, Choice choice);
+  void paintDialog(int bottom);
+  void paintActions(int x, int y, int width);
+  bool dialogNavigation(int key);
   std::vector<std::string> items_;
   std::vector<Entry> entries_;
   int selected_ = 0, slot_ = 1, setupStep_ = 0;
   enum class LoaderView { Slots, Actions, Packages } loaderView_ = LoaderView::Slots;
   void go(Page page);
   void ask(std::string label, std::string value, Submit submit, bool secret = false,
-           bool compose = false);
+           bool compose = false, std::string action = "Confirm");
   void openFile(const std::string& path, bool create = false);
   void saveFile(bool exitAfter);
+  void nameDocument(bool exitAfter, std::string name);
   void writeDocument(std::string path, bool exitAfter);
   enum class Encoding { New, Invalid, Plain, Bom };
   Encoding documentEncoding(const std::string& path);

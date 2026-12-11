@@ -38,6 +38,8 @@ std::string field(const Object &o, const char *name) {
 }
 Object state(const System &os) {
   picojson::array candidates;
+  picojson::array actions;
+  for (const auto &action : os.dialogActions()) actions.emplace_back(action);
   const auto &ime = os.ime();
   for (size_t i = ime.first();
        i < std::min(ime.first() + 5, ime.candidateCount()); ++i)
@@ -53,6 +55,8 @@ Object state(const System &os) {
           {"candidates", Json(candidates)},
           {"page", Json(std::string(os.pageName()))},
           {"prompt", Json(os.dialog())},
+          {"actions", Json(actions)},
+          {"focus", Json(double(os.dialogFocus()))},
           {"message", Json(os.status())},
           {"width", Json(double(Width))},
           {"height", Json(double(Height))}};
