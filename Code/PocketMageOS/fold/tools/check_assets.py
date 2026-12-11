@@ -45,6 +45,26 @@ for i, cp in enumerate(codes):
     if not chr(cp).isspace() and not any(font[pos : pos + 72]):
         sys.exit(f"Blank glyph U+{cp:04X}")
 
+# Both the native 24 px Latin cells and the selected 32 px cells are packed MSB first.
+small = (sdk / "assets/small.bin").read_bytes()
+spec = json.loads((sdk / "assets/sources.json").read_text())["small"]
+if hashlib.sha256(small).hexdigest() != spec["sha256"] or len(small) != spec["bytes"]:
+    sys.exit("Small font differs from manifest")
+ui_count, = struct.unpack_from("<I", small)
+start = 4 + 95 * 72
+ids = struct.unpack_from(f"<{ui_count}H", small, start)
+start += 2 * ui_count
+if (ui_count != spec["ui32_glyphs"] or list(ids) != sorted(set(ids)) or
+        ids[-95:] != tuple(range(nglyph, nglyph + 95)) or len(small) != start + ui_count * 128):
+    sys.exit("Invalid small font index")
+for i, index in enumerate(ids):
+    cp = codes[index] if index < nglyph else 32 + index - nglyph
+    if not chr(cp).isspace() and not any(small[start+i*128:start+(i+1)*128]):
+        sys.exit(f"Blank native UI glyph U+{cp:04X}")
+for glyph in range(1, 95):
+    if not any(small[4+glyph*72:4+(glyph+1)*72]):
+        sys.exit(f"Blank small Latin glyph U+{32+glyph:04X}")
+
 data = (fold / "assets/rime.bin").read_bytes()
 manifest = json.loads((fold / "assets/rime.json").read_text())
 if len(data) > 2621440 or hashlib.sha256(data).hexdigest() != manifest["sha256"]:

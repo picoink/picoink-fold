@@ -1,6 +1,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../ui/sources.cmake")
 fold_embed(fold_han24 "${fold_sdk}/assets/han24.bin" han_asset)
 fold_embed(fold_writing72 "${fold_sdk}/assets/writing72.bin" writing_asset)
+fold_embed(fold_small "${fold_sdk}/assets/small.bin" small_asset)
 if(NOT CONFIG_FOLD_ORIGINAL_V7)
     set(board_keys "../board/demo_keys.c")
 endif()
@@ -8,7 +9,7 @@ option(FOLD_DEVICE_ACCEPTANCE "Run isolated on-board acceptance instead of the n
 if(FOLD_DEVICE_ACCEPTANCE)
     list(APPEND board_keys "../tests/device_acceptance.cpp")
 endif()
-idf_component_register(SRCS ${han_asset} ${writing_asset} "${fold_sdk}/src/writing_font.cpp" "main.cpp" "presenter.cpp" "panel_worker.cpp" "device.cpp" "wifi_device.cpp" "../board/panel.c" "../board/panel_flash.c" "../board/a2_frame.c" ${board_keys}
+idf_component_register(SRCS ${han_asset} ${writing_asset} ${small_asset} "${fold_sdk}/src/writing_font.cpp" "main.cpp" "presenter.cpp" "panel_worker.cpp" "device.cpp" "wifi_device.cpp" "../board/panel.c" "../board/panel_flash.c" "../board/a2_frame.c" ${board_keys}
     ${fold_sources} "${fold_sdk}/src/display.cpp" "${fold_sdk}/src/input.cpp" "${fold_sdk}/src/store.cpp"
     INCLUDE_DIRS "." "../board" ${fold_includes} "${fold_sdk}/third_party/font"
     REQUIRES pthread esp_wifi esp_event esp_netif epdiy elf_loader esp_driver_uart esp_adc fatfs nvs_flash esp_timer mbedtls esp_partition)

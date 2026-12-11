@@ -17,10 +17,12 @@ static void packedGlyphs() {
   c.rect(190, 112, 135, 90);
   c.text(197, 178, "录F", 3, false);
   c.text(1437, 1077, "字", 2);
+  c.text(517, 102, "日期 08:39", PM_FONT_UI32);
+  c.text(773, 202, "周五W", 1);
   uint64_t hash = 14695981039346656037ull;
   for (int i = 0; i < fold::Height * fold::Stride; ++i)
     hash = (hash ^ c.data()[i]) * 1099511628211ull;
-  if (hash != 0x233adb39a47fd019ull)
+  if (hash != 0x6d545cc6b5d5b6c4ull)
     throw std::runtime_error("Scaled glyphs differ from reference raster");
 }
 
