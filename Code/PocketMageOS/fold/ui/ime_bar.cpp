@@ -1,13 +1,31 @@
 #include "ime_bar.h"
 #include "fold_utf8.h"
+#include "pm_fold.h"
 #include <algorithm>
 #include <numeric>
 
 namespace fold {
 namespace {
 constexpr int Margin = 36, Available = Width - 2 * Margin;
-constexpr int Badge = 46, WordOffset = Badge + 12, Gap = 24, Header = 62;
+constexpr int NumberSize = 36, WordOffset = NumberSize + 10, Gap = 24, Header = 62;
 int rowHeight(int scale) { return 24 * scale + 14; }
+
+void paintNumber(Canvas& canvas, int x, int y, int index) {
+  if (index == 0) {
+    // Mirror scanlines around the half-pixel centre of the default choice's disc.
+    for (int row = 0; row < NumberSize / 2; ++row) {
+      int dy = NumberSize - 1 - 2 * row;
+      int dx = NumberSize - 1;
+      while (dx * dx + dy * dy > NumberSize * NumberSize) dx -= 2;
+      int left = x + (NumberSize - 1 - dx) / 2;
+      canvas.rect(left, y + row, dx + 1, 1);
+      canvas.rect(left, y + NumberSize - 1 - row, dx + 1, 1);
+    }
+  }
+  const char digit = static_cast<char>('1' + index);
+  int left = x + (NumberSize - Canvas::advance(digit, PM_FONT_UI32)) / 2;
+  canvas.text(left, y + (NumberSize - 32) / 2 + 28, {&digit, 1}, PM_FONT_UI32, index != 0);
+}
 
 // Keep both ends of a long candidate: competing sentences often differ at the end.
 std::string shortenWord(std::string_view word, int pixels, int scale) {
@@ -75,11 +93,7 @@ void ImeBar::paintRow(Canvas& canvas, int first, int end, int y) const {
   int x = Margin, baseline = y + 21 * scale_ + 4;
   for (int i = first; i < end; ++i) {
     int width = std::min(cap, widths_[i]);
-    int boxY = y + (rowHeight(scale_) - Badge) / 2;
-    canvas.rect(x, boxY, Badge, Badge);
-    if (i) canvas.rect(x + 2, boxY + 2, Badge - 4, Badge - 4, false);
-    auto number = std::to_string(i + 1);
-    canvas.text(x + (Badge - Canvas::measure(number, 2)) / 2, boxY + 36, number, 2, i != 0);
+    paintNumber(canvas, x, y + 4 + (24 * scale_ - NumberSize) / 2, i);
     if (width == widths_[i])
       canvas.text(x + WordOffset, baseline, words_[i], scale_);
     else

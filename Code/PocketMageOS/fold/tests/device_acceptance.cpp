@@ -29,7 +29,7 @@ void heapSample(const char* stage) {
   }
 }
 // Compare the submitted word against its full native glyphs, including spacing.
-bool glyphsMatch(const Canvas& screen, std::string_view word, int baseline, int scale, int left = 94) {
+bool glyphsMatch(const Canvas& screen, std::string_view word, int baseline, int scale, int left = 82) {
   Canvas expected;
   expected.text(left, baseline, word, scale);
   int right = left + Canvas::measure(word, scale);
@@ -44,6 +44,22 @@ bool glyphsMatch(const Canvas& screen, std::string_view word, int baseline, int 
     }
   }
   return ink;
+}
+bool numberMatches(const Canvas& screen, int value, int x, int y) {
+  constexpr int size = 36;
+  Canvas digit;
+  auto label = std::to_string(value);
+  digit.text(x + (size - Canvas::measure(label, PM_FONT_UI32)) / 2, y + 30, label, PM_FONT_UI32);
+  for (int row = 0; row < size; ++row) {
+    for (int col = 0; col < size; ++col) {
+      int dx = 2 * col + 1 - size, dy = 2 * row + 1 - size;
+      bool disc = value == 1 && dx * dx + dy * dy <= size * size;
+      auto off = (y + row) * Stride + (x + col) / 8;
+      auto mask = 0x80 >> ((x + col) % 8);
+      if (bool((screen.data()[off] ^ digit.data()[off]) & mask) != disc) return false;
+    }
+  }
+  return true;
 }
 bool clearFixture(Store& store, const std::string& dir) {
   std::vector<Entry> entries;
@@ -188,11 +204,14 @@ void deviceAcceptance(fold::Module& module) {
                glyphsMatch(os.screen(), longWords[0], 908, 2) &&
                glyphsMatch(os.screen(), longWords[2], 970, 2),
            "Complete seven-character choices on both rows");
+    verify(numberMatches(os.screen(), 1, 36, 872) && numberMatches(os.screen(), 3, 36, 934),
+           "Two-row numbers continue with a plain three below the default one");
     send("\x1b");
     send("shi=");
     draw("Second candidate page");
     verify(os.ime().first() == 5 && glyphsMatch(os.screen(), os.ime().candidates()[5], 967, 3),
            "Second-page default matches visible 72 px glyph");
+    verify(numberMatches(os.screen(), 1, 36, 922), "Next page restarts at reversed 32 px one");
     send("\x1b");
     draw("Dismiss candidate bar and restore editor");
     verify(std::equal(beforeIme.begin(), beforeIme.end(), os.screen().data() + 132 * Stride),
@@ -206,6 +225,10 @@ void deviceAcceptance(fold::Module& module) {
     draw("Double-initial candidate bar");
     verify(os.ime().candidates().size() >= 5 && os.ime().candidates()[1] == "很好",
            "hh offers hen hao on the first page");
+    bool numbered = true;
+    for (int i = 0; i < 5; ++i)
+      numbered &= numberMatches(os.screen(), i + 1, 36 + 280 * i, 922);
+    verify(numbered, "Five 32 px numbers with only the default choice reversed");
     verify(std::equal(beforeIme.begin() + (ImeBar::StatusTop - 132) * Stride, beforeIme.end(),
                       os.screen().data() + ImeBar::StatusTop * Stride) &&
                std::none_of(os.changedRows().begin() + ImeBar::StatusTop, os.changedRows().end(),
