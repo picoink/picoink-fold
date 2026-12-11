@@ -1,4 +1,5 @@
 #include "system.h"
+#include "ime_bar.h"
 
 #include <sys/stat.h>
 
@@ -1400,12 +1401,20 @@ void System::paint(bool force) {
   changedRows_.fill(!reuse);
   if (!reuse)
     canvas_.clear();
+  const ImeBar bar(pinyin_, editor_.scale);
+  const bool changedBar = paintedBarTop_ != bar.top();
+  if (reuse && changedBar) {
+    int from = std::min(paintedBarTop_, bar.top());
+    canvas_.rect(0, from, Width, Height - from, false);
+    std::fill(changedRows_.begin() + from, changedRows_.end(), true);
+  }
+  paintedBarTop_ = bar.top();
   if (page_ == Page::External) {
     if (!apps_.event(PM_FOLD_PAINT)) {
       go(Page::Home);
       paint();
     } else if (apps_.textFocused())
-      paintIme();
+      paintIme(bar);
     else
       pinyin_.reset();
     return;
@@ -1427,11 +1436,13 @@ void System::paint(bool force) {
     paintedMinute_ = minute;
   }
   std::string hint = "Arrows to navigate   /   Enter to select   /   Esc for Home";
+  const int commandY = std::min(910, bar.top() - 14);
   switch (page_) {
     case Page::Home: {
       int pitch = (Width - 112) / HomeColumns;
       for (int i = 0; i < HomeCount + 4; ++i) {
         int x = 56 + i % HomeColumns * pitch, y = 154 + (i / HomeColumns) * 186;
+        if (commandY < 910 && y + 162 > commandY - 30) continue;
         auto name = i < HomeCount ? label(Titles[int(HomeApps[i])]) : apps_.name(i - HomeCount + 1);
         if (name.empty())
           name = label("Slot") + " " + char('A' + i - HomeCount);
@@ -1448,7 +1459,7 @@ void System::paint(bool force) {
         }
         canvas_.text(x + 18, y + 150, shorten(name, (pitch - 32) / 2), 2);
       }
-      canvas_.text(56, 910, "> " + command_);
+      canvas_.text(56, commandY, "> " + command_);
       hint = "Type a command or choose an application";
       break;
     }
@@ -1457,7 +1468,7 @@ void System::paint(bool force) {
         listPaint();
         break;
       }
-      editor_.paint(canvas_, reuse ? &changedRows_ : nullptr);
+      editor_.paint(canvas_, reuse ? &changedRows_ : nullptr, bar.top());
       hint = (path_.empty() ? label("Untitled") : path_) + (editor_.modified ? " *" : "") +
              "     " + label("Ctrl-S save  /  Ctrl-L size  /  Ctrl-O outline  /  Ctrl-F find");
       if (editor_.marking()) hint = label("Mark set: move to select");
@@ -1535,12 +1546,13 @@ void System::paint(bool force) {
     case Page::Terminal: {
       auto rows = split(termOutput_, '\n');
       int y = 176;
-      size_t first = rows.size() > 17 ? rows.size() - 17 : 0;
+      const auto visible = size_t(std::min(17, (commandY - y - 36) / 40 + 1));
+      size_t first = rows.size() > visible ? rows.size() - visible : 0;
       for (size_t i = first; i < rows.size(); ++i) {
         canvas_.text(56, y, shorten(rows[i], Width - 112));
         y += 40;
       }
-      canvas_.text(56, 910, "> " + command_);
+      canvas_.text(56, commandY, "> " + command_);
       hint = "Type help for commands   /   Esc for Home";
       break;
     }
@@ -1592,17 +1604,17 @@ void System::paint(bool force) {
     hint = locked_ ? "Enter to unlock" : "Enter to confirm   /   Esc to cancel";
   }
   const std::string& footerText = message_.empty() ? hint : message_;
-  if (!reuse || paintedFooter_ != footerText || paintedImeEnabled_ != imeEnabled_ ||
+  if (!reuse || changedBar || paintedFooter_ != footerText || paintedImeEnabled_ != imeEnabled_ ||
       paintedImeRevision_ != pinyin_.revision()) {
     if (reuse) {
       if (pinyin_.spelling().empty())
-        canvas_.rect(0, Height - 136, Width, 136, false);
-      std::fill_n(changedRows_.end() - 136, 136, true);
+        canvas_.rect(0, bar.top(), Width, Height - bar.top(), false);
+      std::fill(changedRows_.begin() + bar.top(), changedRows_.end(), true);
     }
     if (!acceptsPinyin() || pinyin_.spelling().empty())
       footer(hint);
     if (acceptsPinyin())
-      paintIme();
+      paintIme(bar);
     if (editorPage) {
       paintedFooter_ = footerText;
       paintedImeEnabled_ = imeEnabled_;
@@ -1610,8 +1622,7 @@ void System::paint(bool force) {
     }
   }
 }
-void System::paintIme() {
-  auto& words = pinyin_.candidates();
+void System::paintIme(const ImeBar& bar) {
   if (pinyin_.spelling().empty()) {
     auto mode = label(imeEnabled() ? "Pinyin" : "Latin");
     auto tag = "Ctrl-G  " + mode;
@@ -1620,18 +1631,7 @@ void System::paintIme() {
     canvas_.text(x, Height - 30, tag);
     return;
   }
-  canvas_.rect(0, Height - 136, Width, 136, false);
-  canvas_.rect(56, Height - 135, Width - 112, 2);
-  canvas_.text(56, Height - 92, pinyin_.spelling());
-  auto page = std::to_string(pinyin_.first() / 5 + 1) + "/" +
-              std::to_string(std::max(size_t(1), (words.size() + 4) / 5)) + "  -/=";
-  canvas_.text(Width - 56 - Canvas::measure(page), Height - 92, page);
-  int pitch = (Width - 112) / 5;
-  for (size_t i = pinyin_.first(); i < std::min(words.size(), pinyin_.first() + 5); ++i) {
-    auto cell = i - pinyin_.first();
-    canvas_.text(56 + cell * pitch, Height - 36,
-                 shorten(std::to_string(cell + 1) + " " + words[i], pitch - 12));
-  }
+  bar.paint(canvas_, chinese_);
 }
 void System::terminal(std::string command) {
   termOutput_ += "> " + command + "\n";

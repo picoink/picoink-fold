@@ -66,7 +66,6 @@ template <class Fn> void lookup(std::string_view key, uint64_t breaks, Fn accept
         Match{word, number(reinterpret_cast<const unsigned char*>(word.data() + word.size() + 1))});
   }
 }
-constexpr size_t pageSize = 5;
 constexpr char memoryPath[] = "/sys/ime-frequency.tsv";
 }
 Pinyin::Pinyin(Store& store) : store_(store) {
@@ -263,10 +262,10 @@ bool Pinyin::key(int k, std::string& commit) {
   if (k == '-' || k == '=') {
     ensureCandidates();
     auto oldPage = first_;
-    if (k == '-' && first_ >= pageSize)
-      first_ -= pageSize;
-    if (k == '=' && first_ + pageSize < candidates_.size())
-      first_ += pageSize;
+    if (k == '-' && first_ >= PageSize)
+      first_ -= PageSize;
+    if (k == '=' && first_ + PageSize < candidates_.size())
+      first_ += PageSize;
     if (oldPage != first_)
       ++revision_;
     return true;

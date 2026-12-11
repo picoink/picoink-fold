@@ -25,6 +25,23 @@ void heapSample(const char* stage) {
              unsigned(heap_caps_get_largest_free_block(sample.second)));
   }
 }
+// Compare the submitted word against its full native glyphs, including spacing.
+bool candidateInk(const Canvas& screen, std::string_view word, int baseline, int scale) {
+  Canvas expected;
+  constexpr int left = 94;
+  expected.text(left, baseline, word, scale);
+  int right = left + Canvas::measure(word, scale);
+  bool ink = false;
+  for (int y = baseline - 21 * scale; y < baseline + 3 * scale; ++y) {
+    for (int x = left; x < right; ++x) {
+      auto offset = y * Stride + x / 8;
+      auto mask = 0x80 >> (x % 8);
+      if ((screen.data()[offset] ^ expected.data()[offset]) & mask) return false;
+      ink |= (expected.data()[offset] & mask) != 0;
+    }
+  }
+  return ink;
+}
 bool clearFixture(Store& store, const std::string& dir) {
   std::vector<Entry> entries;
   if (!store.list(dir, entries))
@@ -104,6 +121,7 @@ void deviceAcceptance(fold::Module& module) {
     }
     send("\r\r\rtasks\rnnihao");
     draw("Task form and candidate bar");
+    verify(candidateInk(os.screen(), "你好", 1044, 2), "48 px task candidate glyphs");
     verify(!os.ime().candidates().empty() && os.ime().candidates().front() == "你好",
            "UART decoder to candidates");
     send(" ");
@@ -134,6 +152,35 @@ void deviceAcceptance(fold::Module& module) {
     os.commitText("你好");
     send("\r\x0c");
     draw("Outline, search and resized writing");
+    os.key(PM_DOC_END);
+    std::string lines;
+    for (int i = 0; i < 12; ++i) lines += "\n会议 " + std::to_string(i + 1);
+    os.commitText(lines);
+    draw("Writing at the last visible line");
+    std::vector<uint8_t> beforeIme(os.screen().data() + 132 * Stride,
+                                   os.screen().data() + Height * Stride);
+    send("chongqing");
+    draw("Large candidate bar on the panel");
+    verify(candidateInk(os.screen(), "重庆", 1041, 3), "72 px editor candidate glyphs");
+    send("\x1b");
+    send("zhonghuarenmingongheguo");
+    draw("Two rows of sentence candidates");
+    const auto& longWords = os.ime().candidates();
+    verify(longWords.size() == 5 && longWords[0] == "中华人民共和国" &&
+               candidateInk(os.screen(), longWords[0], 982, 2) &&
+               candidateInk(os.screen(), longWords[2], 1044, 2),
+           "Complete seven-character choices on both rows");
+    send("\x1b");
+    send("shi=");
+    draw("Second candidate page");
+    verify(os.ime().first() == 5 && candidateInk(os.screen(), os.ime().candidates()[5], 1041, 3),
+           "Second-page default matches visible 72 px glyph");
+    send("\x1b");
+    draw("Dismiss candidate bar and restore editor");
+    verify(std::equal(beforeIme.begin(), beforeIme.end(), os.screen().data() + 132 * Stride),
+           "Cancel restores exact viewport and caret on V7");
+    os.key(PM_UNDO);
+    os.key(PM_SAVE);
     send("\x1b");
     auto install = [&](int offset, bool note) {
       send("loader\r");

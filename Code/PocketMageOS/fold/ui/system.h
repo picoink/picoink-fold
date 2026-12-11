@@ -25,6 +25,7 @@ enum class Page {
   Lock,
   External
 };
+class ImeBar;
 class System {
  public:
   System(Store& volume, Module& module);
@@ -100,7 +101,8 @@ class System {
   void changeSize();
   std::string positionKey() const;
   std::string label(std::string_view text) const;
-  void paintIme();
+  void paintIme(const ImeBar& bar);
+  int paintedBarTop_ = Height;
   Page page_ = Page::Home;
   Editor editor_;
   ScreenRows changedRows_{};

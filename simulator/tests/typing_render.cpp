@@ -111,6 +111,24 @@ int main() {
     text("跨行");
     for (int i = 0; i < 25; ++i)
       key(PM_UP);
+    for (int size = 0; size < 3; ++size) {
+      key(PM_SIZE);
+      key(PM_DOC_END);
+      auto beforeComposition = previous;
+      for (char c : std::string("zhonghuarenmingongheguo")) key(c);
+      if (live.ime().candidates().front() != "中华人民共和国")
+        throw std::runtime_error("Unexpected long sentence candidate");
+      key(PM_ESCAPE);
+      if (!std::equal(beforeComposition.begin() + 132 * Stride, beforeComposition.end(), previous.begin() + 132 * Stride))
+        throw std::runtime_error("Closing the candidate bar shifted the original document");
+      for (char c : std::string("shi=")) key(c);
+      if (live.ime().first() != 5) throw std::runtime_error("Missing second page");
+      key('2');
+      for (char c : std::string("zzzzz")) key(c);
+      if (!live.ime().candidates().empty()) throw std::runtime_error("Expected no candidates");
+      key(PM_BACKSPACE);
+      key(PM_ESCAPE);
+    }
     key(PM_SAVE);
     key(PM_ENTER);
     key(PM_ESCAPE);

@@ -140,6 +140,7 @@ void Editor::open(std::string text) {
   crlf_ = newline != text.npos && newline && text[newline - 1] == '\r';
   text_ = std::move(text);
   cursor_ = top_ = topStart_ = 0;
+  topBeforeCandidates_ = std::string::npos;
   layoutDirty_ = true;
   trailingEdge_ = false;
   modified = false;
@@ -397,14 +398,23 @@ bool Editor::key(int key) {
   }
   return false;
 }
-void Editor::paint(Canvas& canvas, ScreenRows* damage) {
-  if (damage && !layoutDirty_ && paintedScale_ == scale)
-    return;
+void Editor::paint(Canvas& canvas, ScreenRows* damage, int bottom) {
   const int pitch = LinePitch * scale;
-  const size_t count = (Bottom - Top) / pitch;
+  bottom = std::min(Bottom, bottom);
+  const size_t count = (bottom - Top) / pitch;
+  if (damage && !layoutDirty_ && paintedScale_ == scale && visible_.size() == count)
+    return;
   const auto begin = selectionStart(), end = begin + selectionSize();
   const size_t selected = current().index;
   size_t top = top_;
+  if (paintedScale_ != scale) topBeforeCandidates_ = std::string::npos;
+  const size_t fullCount = (Bottom - Top) / pitch;
+  if (count < fullCount && topBeforeCandidates_ == std::string::npos) {
+    topBeforeCandidates_ = top;
+  } else if (count == fullCount && topBeforeCandidates_ != std::string::npos) {
+    top = topBeforeCandidates_;
+    topBeforeCandidates_ = std::string::npos;
+  }
   if (selected < top)
     top = selected;
   if (selected >= top + count)
@@ -413,9 +423,14 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage) {
   top_ = line.index;
   topStart_ = line.start;
   if (damage && paintedScale_ != scale) {
-    canvas.rect(0, Top - 3, Width, Bottom - (Top - 3), false);
-    std::fill(damage->begin() + Top - 3, damage->begin() + Bottom, true);
+    canvas.rect(0, Top - 3, Width, bottom - (Top - 3), false);
+    std::fill(damage->begin() + Top - 3, damage->begin() + bottom, true);
     visible_.clear();
+  }
+  if (damage && visible_.size() > count) {
+    int y = Top - scale + int(count) * pitch;
+    canvas.rect(0, y, Width, bottom - y, false);
+    std::fill(damage->begin() + y, damage->begin() + bottom, true);
   }
   visible_.resize(count);
   bool hasLine = true;

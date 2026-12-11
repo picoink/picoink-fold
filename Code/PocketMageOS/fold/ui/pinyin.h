@@ -12,6 +12,7 @@
 namespace fold {
 class Pinyin {
  public:
+  static constexpr size_t PageSize = 5;
   explicit Pinyin(Store& store);
   ~Pinyin();
   void serviceLearning(uint64_t now, bool inputIdle);
