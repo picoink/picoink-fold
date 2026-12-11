@@ -1,4 +1,5 @@
 #include "host.h"
+#include "fold_keyboard.h"
 #include <SDL.h>
 #include <algorithm>
 #include <png.h>
@@ -19,7 +20,7 @@ void screenshot(const Canvas &frame, const fs::path &path) {
                                nullptr))
     throw std::runtime_error(image.message);
 }
-static int desktopKey(SDL_Keysym key) {
+static int logicalKey(SDL_Keysym key) {
   switch (key.sym) {
   case SDLK_RETURN:
   case SDLK_KP_ENTER:
@@ -48,26 +49,8 @@ static int desktopKey(SDL_Keysym key) {
     return PM_PAGE_DOWN;
   case SDLK_TAB:
     return PM_TAB;
-  case SDLK_l:
-    return (key.mod & KMOD_CTRL) ? PM_SIZE : 0;
-  case SDLK_f:
-    return (key.mod & KMOD_CTRL) ? PM_FIND : 0;
-  case SDLK_o:
-    return (key.mod & KMOD_CTRL) ? PM_OUTLINE : 0;
-  case SDLK_t:
-    return (key.mod & KMOD_CTRL) ? PM_CHECK : 0;
-  case SDLK_y:
-    return (key.mod & KMOD_CTRL) ? PM_REDO : 0;
-  case SDLK_z:
-    return (key.mod & KMOD_CTRL) ? PM_UNDO : 0;
-  case SDLK_g:
-    return (key.mod & KMOD_CTRL) ? PM_IME_TOGGLE : 0;
-  case SDLK_s:
-    return (key.mod & (KMOD_CTRL | KMOD_GUI)) ? PM_SAVE : 0;
-  case SDLK_r:
-    return (key.mod & (KMOD_CTRL | KMOD_GUI)) ? PM_REFRESH : 0;
   default:
-    return 0;
+    return key.sym >= 32 && key.sym <= 126 ? int(key.sym) : 0;
   }
 }
 void window(System &os, const fs::path &out) {
@@ -100,7 +83,8 @@ void window(System &os, const fs::path &out) {
             fs::create_directories(out);
             screenshot(os.screen(), out / "fold.png");
           } else if (!nativeComposition)
-            os.key(desktopKey(e.key.keysym));
+            os.key(desktopShortcut(logicalKey(e.key.keysym), e.key.keysym.mod & KMOD_GUI,
+                                   e.key.keysym.mod & KMOD_CTRL, e.key.keysym.mod & KMOD_SHIFT));
         } else if (e.type == SDL_TEXTEDITING) {
           nativeComposition = e.edit.text[0] != 0;
         } else if (e.type == SDL_TEXTINPUT &&

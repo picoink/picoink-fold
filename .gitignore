@@ -12,3 +12,4 @@ Code/PocketMageOS/fold/build/
 Code/PocketMageOS/fold/build-*/
 Code/PocketMageOS/fold/sdkconfig
 __pycache__/
+macos/FoldKeyboard/build/

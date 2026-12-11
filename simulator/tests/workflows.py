@@ -81,6 +81,33 @@ class Workflow(unittest.TestCase):
         self.key("save")
         self.assertEqual((self.root / "flash/note.md").read_text(), "One\nTw!o+")
 
+    def test_selection_composition(self):
+        root = self.root / "flash"
+        (root / "meeting.md").write_bytes("周三，周三".encode())
+        self.enter("/meeting.md")
+        self.key("shift-right", 2)
+        self.cmd("serial", text="zhou")
+        self.key("escape")
+        self.key("save")
+        self.assertEqual((root / "meeting.md").read_text(), "周三，周三")
+        self.cmd("serial", text="zhouwu ")
+        self.key("save")
+        self.assertEqual((root / "meeting.md").read_text(), "周五，周三")
+        self.key("undo")
+        self.key("doc-home")
+        self.key("mark")
+        self.key("right", 2)
+        self.cmd("text", text="周五")
+        self.key("save")
+        self.assertEqual((root / "meeting.md").read_text(), "周五，周三")
+        self.key("select-all")
+        self.cmd("serial", text="shi=")
+        self.key("escape")  # preedit
+        self.key("escape")  # selection
+        self.page("TXT")
+        self.key("escape")
+        self.page("Home")
+
     def test_apps_and_pin(self):
         for command, page in [("file","FileWiz"),("settings","Settings"),
                               ("tasks","Tasks"),("cal","Calendar"),("journal","Journal"),("term","Terminal"),("app","App Loader")]:

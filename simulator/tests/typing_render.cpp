@@ -97,6 +97,14 @@ int main() {
     for (int i = 0; i < 22; ++i)
       key(PM_DOWN);
     key(PM_HOME);
+    for (int k : {PM_EXTEND | PM_DOWN, PM_EXTEND | PM_RIGHT, PM_EXTEND | PM_UP,
+                  PM_EXTEND | PM_LEFT, PM_EXTEND | PM_PAGE_UP, PM_EXTEND | PM_PAGE_DOWN,
+                  int(PM_ESCAPE), int(PM_MARK), int(PM_LEFT), int(PM_ESCAPE)})
+      key(k);
+    key(PM_RIGHT);
+    if (key(PM_EXTEND | PM_LEFT) > 2 * 64)
+      throw std::runtime_error("One-character selection redrew unrelated writing rows");
+    key(PM_ESCAPE);
     key(PM_BACKSPACE);
     key(PM_DELETE);
     key(PM_END);

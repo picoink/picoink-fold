@@ -23,6 +23,12 @@ const std::map<std::string, int> keys = {
     {"up", PM_UP},         {"down", PM_DOWN},  {"left", PM_LEFT},       {"right", PM_RIGHT},
     {"home", PM_HOME},     {"end", PM_END},    {"pageup", PM_PAGE_UP},  {"pagedown", PM_PAGE_DOWN},
     {"find", PM_FIND},     {"size", PM_SIZE},  {"outline", PM_OUTLINE}, {"check", PM_CHECK},
+    {"mark", PM_MARK}, {"select-all", PM_SELECT_ALL}, {"cut", PM_CUT}, {"copy", PM_COPY},
+    {"paste", PM_PASTE}, {"doc-home", PM_DOC_HOME}, {"doc-end", PM_DOC_END},
+    {"shift-left", PM_EXTEND | PM_LEFT}, {"shift-right", PM_EXTEND | PM_RIGHT},
+    {"shift-up", PM_EXTEND | PM_UP}, {"shift-down", PM_EXTEND | PM_DOWN},
+    {"shift-home", PM_EXTEND | PM_HOME}, {"shift-end", PM_EXTEND | PM_END},
+    {"shift-pageup", PM_EXTEND | PM_PAGE_UP}, {"shift-pagedown", PM_EXTEND | PM_PAGE_DOWN},
     {"undo", PM_UNDO},     {"redo", PM_REDO},  {"ime", PM_IME_TOGGLE},  {"space", ' '}};
 std::string field(const Object &o, const char *name) {
   auto it = o.find(name);

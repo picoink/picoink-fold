@@ -1,5 +1,7 @@
 #pragma once
+#include <algorithm>
 #include <array>
+#include <list>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,10 @@ class Editor {
     return cursor_;
   }
   void jump(size_t pos);
+  bool selecting() const { return mark_ || (anchor_ != std::string::npos && anchor_ != cursor_); }
+  bool marking() const { return mark_; }
+  const char* error() const { return error_; }
+  static constexpr size_t UndoLimit = 64 * 1024;
   bool find(std::string_view query);
   std::vector<uint32_t> outline() const;
   std::string_view headingTitle(size_t offset, unsigned& level) const;
@@ -40,13 +46,22 @@ class Editor {
   size_t previousCharacter(size_t pos) const;
   bool bom_ = false, crlf_ = false;
   bool trailingEdge_ = false;
-  std::string text_;
+  std::string text_, clipboard_;
+  size_t anchor_ = std::string::npos;
+  bool mark_ = false;
+  const char* error_ = nullptr;
+  size_t selectionStart() const { return std::min(cursor_, anchor_); }
+  size_t selectionSize() const;
+  void clearSelection();
+  bool fail(const char* reason);
+  bool move(int key);
   size_t cursor_ = 0, top_ = 0, topStart_ = 0;
   int paintedScale_ = 0;
   bool layoutDirty_ = true;
   struct VisibleRow {
     std::string text;
     size_t caret = std::string::npos;
+    size_t highlightBegin = 0, highlightEnd = 0;
     char style = 0;
   };
   std::vector<VisibleRow> visible_;
@@ -55,7 +70,7 @@ class Editor {
     size_t pos, before, after;
     std::string removed, added;
   };
-  std::vector<Edit> undo_, redo_;
+  std::list<Edit> undo_, redo_;
   size_t undoBytes_ = 0;
   bool replace(size_t pos, size_t count, std::string_view value, size_t after);
   void history(bool redo);

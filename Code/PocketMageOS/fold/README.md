@@ -2,6 +2,8 @@
 
 The ESP32-S3 firmware and SDL2 simulator share the Home screen, built-in app pages, keyboard dispatcher, file formats, app installer and 1448 × 1072 monochrome framebuffer. Keyboard input, prompts, selection and text editing appear on the ED060KD1. The USB connector supplies UART0 input at 115200 baud, 8N1. The desktop runtime uses a native module compiled from the same Fold app source as the device ELF.
 
+Mac 用户可以使用原生 USB 键盘窗口操作真机，包括 Shift 扩选、标记起点、跨文稿剪切粘贴与撤销。[Fold Keyboard 使用说明及快捷键](EDITING.md)
+
 ## Run the simulator
 
 From the repository root, initialize the two simulator dependencies.

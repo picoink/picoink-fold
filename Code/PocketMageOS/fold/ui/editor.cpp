@@ -4,10 +4,26 @@
 #include <cstdlib>
 
 #include "fold_utf8.h"
+#include "fold_keyboard.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 #include "pm_fold.h"
 namespace fold {
 static constexpr int Margin = 36, Top = 138, Bottom = Height - 138, LinePitch = 32;
 namespace {
+// Keep room for the renderer, UART, FAT and IME when constructing larger edits.
+bool editMemory(size_t bytes, size_t largest) {
+#ifdef ESP_PLATFORM
+  if (bytes >= 2048) {
+    constexpr unsigned ram = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    return heap_caps_get_free_size(ram) > bytes + 256 * 1024 &&
+           heap_caps_get_largest_free_block(ram) > largest + 128 &&
+           heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) > 40 * 1024;
+  }
+#endif
+  return true;
+}
 struct Mark {
   char kind = 0;
   size_t length = 0;
@@ -69,6 +85,7 @@ bool Editor::literal(size_t pos) const {
   return it != fences_.begin() && !(--it)->second.empty();
 }
 void Editor::jump(size_t pos) {
+  clearSelection();
   cursor_ = std::min(pos, text_.size());
   while (cursor_ < text_.size() && (static_cast<unsigned char>(text_[cursor_]) & 0xc0) == 0x80)
     --cursor_;
@@ -109,6 +126,8 @@ std::string_view Editor::headingTitle(size_t pos, unsigned& level) const {
   return line.substr(prefix);
 }
 void Editor::open(std::string text) {
+  clearSelection();
+  error_ = nullptr;
   undo_.clear();
   redo_.clear();
   undoBytes_ = 0;
@@ -147,29 +166,48 @@ void Editor::editingAt(size_t pos) {
     topStart_ = std::string::npos;
   layoutDirty_ = true;
 }
+size_t Editor::selectionSize() const {
+  return anchor_ == std::string::npos ? 0 : std::max(cursor_, anchor_) - selectionStart();
+}
+void Editor::clearSelection() {
+  mark_ = false;
+  anchor_ = std::string::npos;
+  layoutDirty_ = true;
+}
+bool Editor::fail(const char* reason) {
+  error_ = reason;
+  return false;
+}
 bool Editor::insert(std::string_view text) {
-  if (text.empty() || !utf8::valid(text) ||
-      text.size() > 1024 * 1024 - text_.size() - (bom_ ? 3 : 0))
-    return false;
-  return replace(cursor_, 0, text, cursor_ + text.size());
+  error_ = nullptr;
+  if (text.empty() || !utf8::valid(text)) return false;
+  auto pos = selectionStart();
+  return replace(pos, selectionSize(), text, pos + text.size());
 }
 bool Editor::replace(size_t pos, size_t count, std::string_view value, size_t after) {
-  if (text_.size() - count + value.size() + (bom_ ? 3 : 0) > 1024 * 1024)
-    return false;
-  Edit entry{pos, cursor_, after, text_.substr(pos, count), std::string(value)};
-  redo_.clear();
-  size_t bytes = count + value.size();
-  while (!undo_.empty() && (undo_.size() >= 128 || undoBytes_ + bytes > 65536)) {
-    undoBytes_ -= undo_.front().added.size() + undo_.front().removed.size();
-    undo_.erase(undo_.begin());
-  }
+  const size_t finalSize = text_.size() - count + value.size();
+  if (finalSize + (bom_ ? 3 : 0) > 1024 * 1024)
+    return fail("Document is full");
+  const size_t bytes = count + value.size();
+  if (bytes > UndoLimit) return fail("Select a smaller range");
+  const auto growth = finalSize > text_.capacity() ? std::max(finalSize, text_.capacity() * 2) : 0;
+  if (!editMemory(bytes + growth, std::max({growth, count, value.size()})))
+    return fail("Insufficient editing memory");
+  // Prepare the history node and any document growth before publishing the edit.
+  std::list<Edit> prepared;
+  prepared.push_back({pos, cursor_, after, text_.substr(pos, count), std::string(value)});
+  if (growth) text_.reserve(finalSize);
   editingAt(pos);
-  text_.replace(pos, count, entry.added);
-  cursor_ = after;
-  if (bytes <= 65536) {
-    undo_.push_back(std::move(entry));
-    undoBytes_ += bytes;
+  text_.replace(pos, count, prepared.back().added);
+  redo_.clear();
+  while (!undo_.empty() && (undo_.size() >= 128 || undoBytes_ + bytes > UndoLimit)) {
+    undoBytes_ -= undo_.front().added.size() + undo_.front().removed.size();
+    undo_.pop_front();
   }
+  undo_.splice(undo_.end(), prepared);
+  undoBytes_ += bytes;
+  clearSelection();
+  cursor_ = after;
   modified = true;
   trailingEdge_ = false;
   return true;
@@ -178,8 +216,7 @@ void Editor::history(bool redo) {
   auto& from = redo ? redo_ : undo_;
   if (from.empty())
     return;
-  Edit entry = std::move(from.back());
-  from.pop_back();
+  const Edit& entry = from.back();
   editingAt(entry.pos);
   const size_t bytes = entry.added.size() + entry.removed.size();
   if (redo) {
@@ -190,7 +227,8 @@ void Editor::history(bool redo) {
     undoBytes_ -= bytes;
   }
   jump(redo ? entry.after : entry.before);
-  (redo ? undo_ : redo_).push_back(std::move(entry));
+  auto& to = redo ? undo_ : redo_;
+  to.splice(to.end(), from, std::prev(from.end()));
   modified = true;
 }
 Editor::Line Editor::scan(size_t index, size_t start) const {
@@ -222,31 +260,11 @@ Editor::Line Editor::current() const {
     line = scan(line.index + 1, line.next);
   return line;
 }
-bool Editor::key(int key) {
-  layoutDirty_ = true;
-  if (key == PM_REDO || key == PM_UNDO) {
-    history(key == PM_REDO);
+bool Editor::move(int key) {
+  if (key == PM_DOC_HOME || key == PM_DOC_END) {
+    cursor_ = key == PM_DOC_HOME ? 0 : text_.size();
+    trailingEdge_ = false;
     return true;
-  }
-  if (markdown && (key == PM_ENTER || key == PM_CHECK)) {
-    size_t start = lineStart(cursor_), end = lineEnd(start);
-    std::string_view line(text_.data() + start, end - start);
-    Mark m = literal(start) ? Mark{} : marker(line);
-    if (key == PM_CHECK) {
-      if (m.kind == 'x' || m.kind == 't')
-        return replace(start + 3, 1, m.kind == 'x' ? " " : "x", cursor_);
-      return false;
-    }
-    if (m.length && !m.heading() && cursor_ >= start + m.length) {
-      if (line.size() == m.length)
-        return replace(start, m.length, "", start);
-      std::string prefix(line.substr(0, m.length));
-      if (m.kind == 'x')
-        prefix = "- [ ] ";
-      if (m.kind == 'n')
-        prefix = std::to_string(std::strtol(prefix.c_str(), nullptr, 10) + 1) + ". ";
-      return insert((crlf_ ? "\r\n" : "\n") + prefix);
-    }
   }
   if (key == PM_LEFT) {
     trailingEdge_ = false;
@@ -291,6 +309,81 @@ bool Editor::key(int key) {
     }
     return true;
   }
+  return false;
+}
+bool Editor::key(int key) {
+  layoutDirty_ = true;
+  error_ = nullptr;
+  const size_t count = selectionSize(), start = selectionStart();
+  if (navigationKey(key & ~PM_EXTEND)) {
+    bool extend = mark_ || (key & PM_EXTEND);
+    key &= ~PM_EXTEND;
+    if (extend) {
+      if (anchor_ == std::string::npos) anchor_ = cursor_;
+    } else {
+      clearSelection();
+      if (count && (key == PM_LEFT || key == PM_RIGHT)) {
+        cursor_ = key == PM_LEFT ? start : start + count;
+        trailingEdge_ = false;
+        return true;
+      }
+    }
+    return move(key);
+  }
+  if (key == PM_MARK) {
+    mark_ = !mark_;
+    if (mark_) anchor_ = cursor_;
+    return true;
+  }
+  if (key == PM_SELECT_ALL) {
+    anchor_ = 0;
+    mark_ = false;
+    cursor_ = text_.size();
+    trailingEdge_ = false;
+    return true;
+  }
+  if (key == PM_ESCAPE && selecting()) {
+    clearSelection();
+    return true;
+  }
+  if (key == PM_COPY || key == PM_CUT) {
+    if (!count) return true;
+    if (count > UndoLimit) return fail("Select a smaller range");
+    if (!editMemory(count, count)) return fail("Insufficient editing memory");
+    std::string selected(text_, start, count);
+    if (key == PM_CUT && !replace(start, count, "", start)) return false;
+    clipboard_.swap(selected);
+    mark_ = false;
+    return true;
+  }
+  if (key == PM_PASTE) return clipboard_.empty() || insert(clipboard_);
+  if (count && (key == PM_BACKSPACE || key == PM_DELETE))
+    return replace(start, count, "", start);
+  if (count && key == PM_ENTER) return insert(crlf_ ? "\r\n" : "\n");
+  if (key == PM_REDO || key == PM_UNDO) {
+    history(key == PM_REDO);
+    return true;
+  }
+  if (markdown && (key == PM_ENTER || key == PM_CHECK)) {
+    size_t start = lineStart(cursor_), end = lineEnd(start);
+    std::string_view line(text_.data() + start, end - start);
+    Mark m = literal(start) ? Mark{} : marker(line);
+    if (key == PM_CHECK) {
+      if (m.kind == 'x' || m.kind == 't')
+        return replace(start + 3, 1, m.kind == 'x' ? " " : "x", cursor_);
+      return false;
+    }
+    if (m.length && !m.heading() && cursor_ >= start + m.length) {
+      if (line.size() == m.length)
+        return replace(start, m.length, "", start);
+      std::string prefix(line.substr(0, m.length));
+      if (m.kind == 'x')
+        prefix = "- [ ] ";
+      if (m.kind == 'n')
+        prefix = std::to_string(std::strtol(prefix.c_str(), nullptr, 10) + 1) + ". ";
+      return insert((crlf_ ? "\r\n" : "\n") + prefix);
+    }
+  }
   if (key == PM_BACKSPACE && cursor_) {
     size_t start = previousCharacter(cursor_);
     return replace(start, cursor_ - start, "", start);
@@ -301,17 +394,15 @@ bool Editor::key(int key) {
       return insert(crlf_ ? "\r\n" : "\n");
     char c = key == PM_TAB ? ' ' : char(key);
     return insert(std::string_view(&c, 1));
-  } else
-    return false;
-  trailingEdge_ = false;
-  modified = true;
-  return true;
+  }
+  return false;
 }
 void Editor::paint(Canvas& canvas, ScreenRows* damage) {
   if (damage && !layoutDirty_ && paintedScale_ == scale)
     return;
   const int pitch = LinePitch * scale;
   const size_t count = (Bottom - Top) / pitch;
+  const auto begin = selectionStart(), end = begin + selectionSize();
   const size_t selected = current().index;
   size_t top = top_;
   if (selected < top)
@@ -338,8 +429,15 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage) {
       if (line.index == selected)
         caret = cursor_ - line.start;
     }
+    size_t hlBegin = 0, hlEnd = 0;
+    if (hasLine && begin < end && end > line.start && begin < line.next) {
+      hlBegin = std::clamp(begin, line.start, line.end) - line.start;
+      hlEnd = std::min(end, line.end) - line.start;
+      if (end > line.end && line.next != line.end && line.end < text_.size())
+        ++hlEnd; // Draw a short extension for a selected hard newline, including CRLF.
+    }
     Mark style;
-    if (markdown && hasLine && (line.start < activeStart || line.start > activeEnd) &&
+    if (hlBegin == hlEnd && markdown && hasLine && (line.start < activeStart || line.start > activeEnd) &&
         (!line.start || text_[line.start - 1] == '\n' || text_[line.start - 1] == '\r') &&
         !literal(line.start)) {
       style = marker(text);
@@ -348,6 +446,7 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage) {
     }
     auto& previous = visible_[i];
     if (!damage || text != previous.text || caret != previous.caret ||
+        hlBegin != previous.highlightBegin || hlEnd != previous.highlightEnd ||
         style.kind != previous.style) {
       int baseline = Top + 22 * scale + int(i) * pitch;
       int y = baseline - 23 * scale;
@@ -372,6 +471,14 @@ void Editor::paint(Canvas& canvas, ScreenRows* damage) {
         canvas.text(x + scale, baseline, text, scale);
       if (style.kind == 'H')
         canvas.rect(x, baseline + 4 * scale, Canvas::measure(text, scale), scale);
+      if (hlBegin < hlEnd) {
+        int left = x + Canvas::measure(text.substr(0, hlBegin), scale);
+        int right = x + Canvas::measure(text.substr(0, hlEnd), scale);
+        if (hlEnd > text.size()) right += 6 * scale;
+        canvas.rect(left, baseline + 3 * scale, right - left, 2 * scale);
+      }
+      previous.highlightBegin = hlBegin;
+      previous.highlightEnd = hlEnd;
       previous.style = style.kind;
       if (caret != std::string::npos)
         canvas.rect(Margin + Canvas::measure(text.substr(0, caret), scale), y, 2 * scale,

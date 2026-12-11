@@ -6,6 +6,46 @@ import time
 import serial
 
 
+def editing(uart):
+    def key(value):
+        uart.write(b"\x02K%04x\x03" % value)
+
+    def text(value):
+        frame = b"\x02T" + value.encode().hex().encode() + b"\x03"
+        # Split inside the UTF-8 hex payload, including committed ASCII and Han.
+        for pos in range(0, len(frame), 3):
+            uart.write(frame[pos:pos+3])
+            time.sleep(.002)
+
+    enter, escape, save, undo, redo = 13, 27, 19, 26, 25
+    down, left, doc_end, mark, cut, paste = 257, 258, 266, 267, 269, 271
+    extend = 0x400
+    text("/a.md")
+    key(enter)
+    key(extend | down)
+    key(cut)
+    key(save)
+    key(escape)
+    text("/b.md")
+    key(enter)
+    key(doc_end)
+    key(paste)
+    key(undo)
+    key(redo)
+    text("待换")
+    key(mark)  # Move backwards over two Han characters.
+    key(left)
+    key(left)
+    for char in "nihao":
+        key(ord(char))
+    key(escape)  # cancel preedit, retain the selected original
+    for char in "nihao ":
+        key(ord(char))
+    text("AI会议𬺓")
+    key(save)
+    uart.write(b"\x1d")
+
+
 def check(port):
     with serial.Serial() as uart:
         uart.baudrate = 115200
@@ -19,7 +59,7 @@ def check(port):
         deadline = time.monotonic() + 180
         burst_index = None
         next_event = 0.0
-        sent = False
+        sent = edited = False
         while time.monotonic() < deadline:
             if burst_index is not None and time.monotonic() >= next_event:
                 if burst_index == 200:
@@ -44,8 +84,11 @@ def check(port):
                     time.sleep(0.45)
                     uart.write(bytes([byte]))
                 uart.write(b"shi=2\x13\x1bb\rxi'an \x13\x1btasks\rnchongqing \t\t\x13\x1d")
+            if not edited and b"acceptance: Keyboard acceptance ready" in line:
+                editing(uart)
+                edited = True
             if b"acceptance: RESULT " in line:
-                return sent and b"RESULT PASS" in line
+                return sent and edited and b"RESULT PASS" in line
             if b"Guru Meditation" in line:
                 return False
         return False

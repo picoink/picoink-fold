@@ -938,8 +938,10 @@ void System::commitText(std::string_view text) {
     if (apps_.textFocused() && !apps_.event(PM_FOLD_TEXT, 0, text))
       go(Page::Home);
   } else if (page_ == Page::Text) {
-    if (!editor_.insert(text))
-      info("Document is full");
+    if (!editor_.insert(text) && editor_.error())
+      info(editor_.error());
+    else
+      message_.clear();
   } else if (page_ == Page::Home || page_ == Page::Terminal) {
     if (command_.size() + text.size() <= 256)
       command_.append(text);
@@ -1072,6 +1074,11 @@ void System::key(int k) {
       definition_.key(k);
     return;
   }
+  if (page_ == Page::Text && k == PM_ESCAPE && editor_.selecting()) {
+    editor_.key(k);
+    message_.clear();
+    return;
+  }
   if (k == PM_ESCAPE) {
     if (page_ == Page::Setup && preference("onboarded") != "1")
       return;
@@ -1137,8 +1144,8 @@ void System::key(int k) {
       browsingOutline_ = true;
     } else if (k == PM_SAVE)
       saveFile(false);
-    else
-      editor_.key(k);
+    else if (!editor_.key(k) && editor_.error())
+      info(editor_.error());
     return;
   }
   if (page_ == Page::Home || page_ == Page::Terminal) {
@@ -1453,6 +1460,7 @@ void System::paint(bool force) {
       editor_.paint(canvas_, reuse ? &changedRows_ : nullptr);
       hint = (path_.empty() ? label("Untitled") : path_) + (editor_.modified ? " *" : "") +
              "     " + label("Ctrl-S save  /  Ctrl-L size  /  Ctrl-O outline  /  Ctrl-F find");
+      if (editor_.marking()) hint = label("Mark set: move to select");
       break;
     case Page::Setup:
       if (setupStep_ == 0)

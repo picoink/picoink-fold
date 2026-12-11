@@ -51,6 +51,11 @@ Uint32 interact(Uint32 interval, void *restart) {
   type("Window input");
   key(SDLK_LEFT);
   key(SDLK_BACKSPACE);
+  key(SDLK_LEFT, KMOD_SHIFT);
+  key(SDLK_x, KMOD_GUI);
+  key(SDLK_v, KMOD_GUI);
+  key(SDLK_z, KMOD_GUI);
+  key(SDLK_z, KMOD_GUI | KMOD_SHIFT);
   key(SDLK_s, KMOD_CTRL);
   key(SDLK_RETURN);
   key(SDLK_F12);

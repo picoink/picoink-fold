@@ -16,6 +16,15 @@
 #include "uart_batch.h"
 namespace {
 using namespace fold;
+void heapSample(const char* stage) {
+  for (auto sample : {std::pair<const char*, uint32_t>{"internal", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT},
+                      {"dma", MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA}, {"psram", MALLOC_CAP_SPIRAM}}) {
+    ESP_LOGI("edit_heap", "%s %s free=%u minimum=%u largest=%u", stage, sample.first,
+             unsigned(heap_caps_get_free_size(sample.second)),
+             unsigned(heap_caps_get_minimum_free_size(sample.second)),
+             unsigned(heap_caps_get_largest_free_block(sample.second)));
+  }
+}
 bool clearFixture(Store& store, const std::string& dir) {
   std::vector<Entry> entries;
   if (!store.list(dir, entries))
@@ -155,6 +164,52 @@ void deviceAcceptance(fold::Module& module) {
     send("b\rnihao \x13");
     verify(contents("/应用便笺.txt") == "重庆𬺓你好", "UTF-8 ELF reopen");
     draw("ELF text focus and repaint");
+  }
+  {
+    setPreference("textScale", "2");
+    std::string large(1024 * 1024 - 32 - Editor::UndoLimit, 'A');
+    for (size_t i = 79; i < large.size(); i += 80)
+      large[i] = '\n';
+    bool seeded = files.write("/large.txt", large);
+    std::string().swap(large);
+    System os(files, module);
+    std::string clip(Editor::UndoLimit, 'B');
+    for (size_t i = 79; i < clip.size(); i += 80)
+      clip[i] = '\n';
+    seeded &= files.write("/clip.txt", clip);
+    std::string().swap(clip);
+    os.commitText("/clip.txt");
+    os.key(PM_ENTER);
+    os.key(PM_SELECT_ALL);
+    os.key(PM_COPY);
+    os.key(PM_ESCAPE);
+    os.key(PM_ESCAPE);
+    os.commitText("/large.txt");
+    os.key(PM_ENTER);
+    os.key(PM_PASTE);
+    for (unsigned cycle = 0; cycle < 4; ++cycle) {
+      os.key(PM_UNDO);
+      os.key(PM_REDO);
+    }
+    os.key(PM_SAVE);
+    {
+      std::string saved;
+      verify(files.read("/large.txt", saved) && saved.size() == 1024 * 1024 - 32 &&
+                 saved.front() == 'B' && saved[Editor::UndoLimit] == 'A',
+             "64 KiB clipboard and undo in near-limit document");
+    }
+    os.key(PM_SELECT_ALL);
+    os.key(PM_CUT);
+    verify(os.status() == "Select a smaller range", "Oversized cut rejected");
+    os.key(PM_ESCAPE);
+    os.key(PM_DOC_HOME);
+    for (char c : std::string("nihao"))
+      os.key(c);
+    os.paint(true);
+    verify(seeded && os.textScale() == 2 && std::string(os.pageName()) == "TXT" && !os.ime().candidates().empty() &&
+               fold_panel_update(os.screen().data(), nullptr, true, esp_timer_get_time()),
+           "Near-limit document, candidates and display");
+    heapSample("long-document");
   }
   {
     setPreference("textScale", "2");
@@ -308,6 +363,33 @@ void deviceAcceptance(fold::Module& module) {
            "USB writing during A2");
     verify(files.read("/应用便笺.txt", data) && data == "重庆𬺓你好西安", "USB to Xtensa ELF");
     verify(files.read("/sys/tasks.txt", data) && data.find("重庆|") != data.npos, "USB task entry");
+  }
+  {
+    const std::string todo = "- [x] 发送会议纪要𬺓\r\n";
+    const std::string bom = "\xef\xbb\xbf";
+    verify(files.write("/a.md", bom + todo + "保留") && files.write("/b.md", "目标\n"),
+           "Editing fixtures");
+    System os(files, module);
+    SerialInput input([&](int k) { os.key(k); }, [&](std::string_view text) { os.commitText(text); });
+    Presenter presenter;
+    bool done = false;
+    ESP_LOGI("acceptance", "Keyboard acceptance ready");
+    auto limit = esp_timer_get_time() + 30000000;
+    while ((!done || presenter.busy() || os.dirty) && esp_timer_get_time() < limit) {
+      auto batch = readUartBatch([&](uint8_t byte, int64_t time) {
+        if (byte == 0x1d) done = true;
+        else input.byte(byte, time / 1000);
+      });
+      input.poll(batch.received / 1000);
+      os.tick();
+      presenter.poll(os, batch.received, batch.bytes != 0);
+      if (presenter.failed()) break;
+    }
+    std::string saved;
+    verify(done && !presenter.failed() && files.read("/a.md", saved) && saved == bom + "保留",
+           "Framed Shift-Down cut preserves BOM and Markdown source");
+    verify(files.read("/b.md", saved) && saved == "目标\n" + todo + "你好AI会议𬺓",
+           "Cross-document paste, mark, cancel, replace, undo, redo and UTF-8");
   }
   bool cleaned = clearFixture(files, "/") && resetPreferences();
   verify(cleaned, "Fixture cleanup");
