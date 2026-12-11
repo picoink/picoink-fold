@@ -45,7 +45,7 @@ Press Enter through the first-time setup. Choose an icon with the arrows and Ent
 
 输入 `nihao`、`chongqing`、`xi'an`、`zhongyao` 可选出“你好”“重庆”“西安”“重要”。撇号指定音节边界。输入单个 `h` 可选“或”“好”等单字。输入 `hh` 可用 `2` 选择“很好”，选过后它会升到首位，下次可用空格确认。[简拼选字示例](docs/ime-candidates-initials.png)
 
-输入“怎么样”时，可以打 `zenmy`、`zmeyang`、`zenmya` 或 `zen'm'y`。常见错序 `zenmeyagn` 也能选出“怎么样”。初次输入 `zenmeya`，空格提交“怎么呀”，按 `2` 提交“怎么样”。在这一拼写下手选两次“怎么样”，它就会升为首选。1–3 个字母的短码先列正常候选，再列纠错候选，可按 `=` 继续查找。
+输入“怎么样”时，可以打 `zenmy`、`zmeyang`、`zenmya` 或 `zen'm'y`。常见错序 `zenmeyagn` 也能选出“怎么样”。初次输入 `zenmeya`，空格提交“怎么呀”，按 `2` 提交“怎么样”。在这一拼写下手选两次“怎么样”，它就会升为首选。1–3 个字母的短码先列正常候选，再列纠错候选，可按 `=` 继续查找。[混拼候选预览](docs/mixed-pinyin.png)
 
 拼写规则取自固定版本雾凇的 47 条启用规则，并支持 QWERTY 同一行的左右邻键。每个音节允许一处邻键替换，词中不同音节可以分别纠错。键位来自 librime 的近键测试与 Fcitx 的 libime 映射。漏键和倒序按雾凇已收录的拼写处理。一个完整音节也可多敲一次同一字母，例如 `yaang` 或 `yangg`。[雾凇规则](https://github.com/iDvel/rime-ice/blob/31ab2d1/rime_ice.schema.yaml#L351-L448) · [librime 用例](https://github.com/rime/librime/blob/7dc0efbcd7b920affda3f922822dd46cdbdc6b03/test/corrector_test.cc#L76-L101) · [libime 键位](https://github.com/fcitx/libime/blob/53df6a248793f9a00c1769e658630de313f3e419/src/libime/pinyin/pinyincorrectionprofile.cpp#L20-L49)
 
