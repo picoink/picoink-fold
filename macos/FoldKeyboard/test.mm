@@ -119,6 +119,21 @@ int main(int argc, char** argv) {
         spin(.3);
         connect();
         if (phase == "open") {
+          // Close only the test client's live tty. An EOF on its poll descriptor
+          // takes the same loss path as a removed adapter with V7 still powered.
+          int fd = [[serial valueForKey:@"fd"] intValue];
+          char device[PATH_MAX];
+          check(fcntl(fd, F_GETPATH, device) == 0 && [path isEqualToString:
+                [NSString stringWithUTF8String:device]], "test client owns selected tty");
+          int ends[2];
+          check(pipe(ends) == 0, "disconnect fixture");
+          close(ends[1]);
+          check(dup2(ends[0], fd) == fd, "interrupt live tty connection");
+          close(ends[0]);
+          spin(.25);
+          check(!serial.path, "native app detected transport loss");
+          [keyboard insertText:@"offline" replacementRange:none];
+          connect();
           spin(.5);
           fwrite(log.bytes, 1, log.length, stdout);
           puts("PASS disconnect/reconnect; quitting Mac client with V7 document unsaved");
